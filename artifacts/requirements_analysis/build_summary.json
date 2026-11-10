@@ -1,0 +1,11 @@
+{
+  "pages": 33,
+  "words": 11031,
+  "pdf_bytes": 206750,
+  "source_files": [
+    "01_requirements_and_processes.md",
+    "02_core_topics_use_cases.md",
+    "03_supporting_topics_use_cases.md",
+    "04_traceability_and_acceptance.md"
+  ]
+}

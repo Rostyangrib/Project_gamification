@@ -1,0 +1,147 @@
+import csv
+import io
+import json
+from datetime import date, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from database import HrSignal, HrSignalEvent, Skill, SkillEvidence, SkillRequirement, Task, User
+from db import get_db
+from dependencies import get_current_user
+from hr_analytics import build_overview, cohort_query, resolve_period
+from hr_moodle_sync import sync_moodle_analytics
+
+router = APIRouter(prefix="/hr/analytics", tags=["hr-analytics"])
+
+
+def require_hr(current_user: dict = Depends(get_current_user)) -> User:
+    user = current_user["user"]
+    if user.role not in {"admin", "manager"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="HR-аналитика доступна только руководителям и администраторам")
+    return user
+
+
+class SignalAction(BaseModel):
+    action: Literal["resolve", "reopen", "snooze", "assign", "comment", "hide"]
+    comment: str | None = Field(default=None, max_length=2000)
+    assignee_id: int | None = None
+    snoozed_until: datetime | None = None
+
+
+def _params(date_from, date_to, timezone_name, department, position, grade, manager_id, grouping):
+    return dict(date_from=date_from, date_to=date_to, timezone_name=timezone_name, department=department, position=position, grade=grade, manager_id=manager_id, grouping=grouping)
+
+
+@router.get("/overview")
+def overview(
+    date_from: date | None = None, date_to: date | None = None,
+    timezone_name: str = Query("Asia/Irkutsk", alias="timezone"),
+    department: str | None = None, position: str | None = None, grade: str | None = None,
+    manager_id: int | None = None, grouping: Literal["day", "week", "month"] | None = None,
+    actor: User = Depends(require_hr), db: Session = Depends(get_db),
+):
+    try:
+        return build_overview(db, actor, **_params(date_from, date_to, timezone_name, department, position, grade, manager_id, grouping))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/filters")
+def available_filters(actor: User = Depends(require_hr), db: Session = Depends(get_db)):
+    period = resolve_period(None, None, "Asia/Irkutsk")
+    users = cohort_query(db, actor, {}, period).all()
+    managers = db.query(User).filter(User.role.in_(["manager", "admin"]), User.is_active.is_(True)).order_by(User.last_name).all()
+    if actor.role == "manager": managers = [actor]
+    distinct = lambda values: sorted({value for value in values if value})
+    return {"departments": distinct(user.department for user in users), "positions": distinct(user.position for user in users), "grades": distinct(user.grade for user in users), "managers": [{"id": user.id, "name": user.name} for user in managers]}
+
+
+@router.get("/kpis/{metric_name}/details")
+def kpi_details(
+    metric_name: Literal["active", "tasks", "ontime", "quality", "learning", "attention"],
+    page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+    date_from: date | None = None, date_to: date | None = None,
+    timezone_name: str = Query("Asia/Irkutsk", alias="timezone"), department: str | None = None,
+    position: str | None = None, grade: str | None = None, manager_id: int | None = None,
+    actor: User = Depends(require_hr), db: Session = Depends(get_db),
+):
+    payload = build_overview(db, actor, **_params(date_from, date_to, timezone_name, department, position, grade, manager_id, None))
+    period = resolve_period(date_from, date_to, timezone_name)
+    users = cohort_query(db, actor, {"department": department, "position": position, "grade": grade, "manager_id": manager_id}, period).all()
+    user_ids = [user.id for user in users]
+    items = []
+    if metric_name in {"tasks", "ontime"}:
+        query = db.query(Task).filter(Task.user_id.in_(user_ids), Task.is_archived.is_(False), Task.due_date >= period.start, Task.due_date < period.end).order_by(Task.due_date)
+        total = query.count()
+        for task in query.offset((page-1)*page_size).limit(page_size).all():
+            items.append({"id": task.id, "type": "task", "title": task.title, "user_id": task.user_id, "due_date": task.due_date.isoformat() if task.due_date else None, "completed_at": task.completed_at.isoformat() if task.completed_at else None, "status": task.status.code if task.status else None})
+    else:
+        total = len(users)
+        for user in users[(page-1)*page_size:page*page_size]:
+            items.append({"id": user.id, "type": "employee", "name": user.name, "department": user.department, "position": user.position, "grade": user.grade})
+    return {"metric": metric_name, "formula_version": payload["meta"]["formula_version"], "period": payload["meta"]["period"], "kpi": payload["kpis"][metric_name], "page": page, "page_size": page_size, "total": total, "items": items}
+
+
+@router.get("/skills/{skill_id}")
+def skill_details(skill_id: int, date_from: date | None = None, date_to: date | None = None, timezone_name: str = Query("Asia/Irkutsk", alias="timezone"), department: str | None = None, position: str | None = None, grade: str | None = None, manager_id: int | None = None, actor: User = Depends(require_hr), db: Session = Depends(get_db)):
+    skill = db.query(Skill).filter(Skill.id == skill_id).first()
+    if not skill: raise HTTPException(status_code=404, detail="Навык не найден")
+    period = resolve_period(date_from, date_to, timezone_name)
+    users = cohort_query(db, actor, {"department": department, "position": position, "grade": grade, "manager_id": manager_id}, period).all()
+    ids = [user.id for user in users]
+    requirements = db.query(SkillRequirement).filter(SkillRequirement.skill_id == skill_id).all()
+    evidence = db.query(SkillEvidence).filter(SkillEvidence.skill_id == skill_id, SkillEvidence.user_id.in_(ids), SkillEvidence.confirmed_at < period.end).all() if ids else []
+    evidence_by_user = {}
+    for item in evidence: evidence_by_user.setdefault(item.user_id, []).append(item)
+    items = []
+    for user in users:
+        targets = [r.required_level for r in requirements if (r.department is None or r.department == user.department) and (r.position is None or r.position == user.position) and (r.grade is None or r.grade == user.grade)]
+        if not targets: continue
+        target = max(targets); user_evidence = evidence_by_user.get(user.id, []); level = max([item.level for item in user_evidence], default=0)
+        items.append({"id": user.id, "name": user.name, "department": user.department, "position": user.position, "required_level": target, "current_level": level, "status": "reached" if level >= target else "developing" if user_evidence else "gap", "evidence": [{"source_type": item.source_type, "source_id": item.source_id, "level": item.level, "score": item.score, "confirmed_at": item.confirmed_at.isoformat()} for item in user_evidence]})
+    return {"id": skill.id, "name": skill.name, "period": {"start": period.start.isoformat(), "end": period.end.isoformat()}, "employees": items}
+
+
+@router.patch("/signals/{signal_id}")
+def update_signal(signal_id: str, body: SignalAction, actor: User = Depends(require_hr), db: Session = Depends(get_db)):
+    signal = db.query(HrSignal).filter(HrSignal.id == signal_id).first()
+    if not signal: raise HTTPException(status_code=404, detail="Сигнал не найден")
+    if actor.role == "manager" and (not signal.user_id or not db.query(User).filter(User.id == signal.user_id, User.manager_id == actor.id).first()):
+        raise HTTPException(status_code=403, detail="Сигнал недоступен")
+    previous = signal.status
+    if body.action == "resolve": signal.status = "resolved"
+    elif body.action == "reopen": signal.status = "open"; signal.snoozed_until = None; signal.hidden_reason = None
+    elif body.action == "snooze":
+        if not body.snoozed_until: raise HTTPException(status_code=422, detail="Укажите дату отложения")
+        signal.status = "snoozed"; signal.snoozed_until = body.snoozed_until
+    elif body.action == "assign":
+        if body.assignee_id and not db.query(User).filter(User.id == body.assignee_id, User.role.in_(["admin", "manager"])).first(): raise HTTPException(status_code=422, detail="Ответственный не найден")
+        signal.assignee_id = body.assignee_id; signal.status = "in_progress"
+    elif body.action == "hide": signal.status = "hidden"; signal.hidden_reason = body.comment
+    db.add(HrSignalEvent(signal_id=signal.id, actor_id=actor.id, action=body.action, previous_status=previous, new_status=signal.status, comment=body.comment))
+    db.commit(); db.refresh(signal)
+    return {"id": signal.id, "status": signal.status, "assignee_id": signal.assignee_id, "snoozed_until": signal.snoozed_until}
+
+
+@router.post("/moodle/sync")
+def synchronize_moodle(actor: User = Depends(require_hr), db: Session = Depends(get_db)):
+    if actor.role != "admin": raise HTTPException(status_code=403, detail="Ручная синхронизация Moodle доступна администратору")
+    return sync_moodle_analytics(db)
+
+
+@router.get("/export")
+def export_csv(date_from: date | None = None, date_to: date | None = None, timezone_name: str = Query("Asia/Irkutsk", alias="timezone"), department: str | None = None, position: str | None = None, grade: str | None = None, manager_id: int | None = None, actor: User = Depends(require_hr), db: Session = Depends(get_db)):
+    payload = build_overview(db, actor, **_params(date_from, date_to, timezone_name, department, position, grade, manager_id, None))
+    output = io.StringIO(); writer = csv.writer(output, delimiter=";")
+    writer.writerow(["HR-аналитика", "Сформировано", payload["meta"]["calculated_at"]]); writer.writerow(["Фильтры", json.dumps(payload["meta"]["filters"], ensure_ascii=False)]); writer.writerow([])
+    writer.writerow(["Показатель", "Значение", "Числитель", "Знаменатель", "Предыдущий период", "Статус", "Версия формулы"])
+    for name, value in payload["kpis"].items(): writer.writerow([name, value["value"], value["numerator"], value["denominator"], value["previous_value"], value["data_status"], value["formula_version"]])
+    writer.writerow([]); writer.writerow(["Навык", "Целевой уровень", "Требуется", "Достигли", "Развивают", "Дефицит", "Покрытие"])
+    for row in payload["skills"]: writer.writerow([row["name"], row["required_level"], row["required_count"], row["reached"], row["developing"], row["gap"], row["coverage"]])
+    writer.writerow([]); writer.writerow(["Сигнал", "Сотрудник", "Срочность", "Причина", "Статус"])
+    for row in payload["signals"]: writer.writerow([row["title"], row["name"], row["urgency"], row["explanation"], row["status"]])
+    return Response(content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="hr-analytics-{date.today().isoformat()}.csv"'})

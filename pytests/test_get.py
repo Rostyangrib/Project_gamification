@@ -20,6 +20,10 @@ def unique_email():
     return f"test_{uuid.uuid4()}@example.com"
 
 
+def unique_username():
+    return "t" + uuid.uuid4().hex
+
+
 @pytest.fixture
 def registered_user(client):
     email = unique_email()
@@ -27,6 +31,7 @@ def registered_user(client):
     res = client.post("/register", json={
         "first_name": "User",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -43,6 +48,7 @@ def registered_admin(client):
     res = client.post("/users", json={
         "first_name": "Admin",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -63,6 +69,7 @@ def registered_manager(client):
     res = client.post("/users", json={
         "first_name": "Manager",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -311,17 +318,14 @@ def test_get_competition_by_id_not_found(client, registered_user):
     assert response.status_code == 404
 
 
-def test_get_leaderboard_public(client, registered_user, sample_competition):
+def test_get_leaderboard_public(client, registered_user, sample_competition, registered_manager):
     """
     Тест получения таблицы лидеров соревнования (публичный эндпоинт).
     Проверяет что любой пользователь может получить таблицу лидеров через GET /leaderboard/{id} без авторизации.
     """
     comp_id = sample_competition["id"]
-    from db import engine
-    with engine.connect() as conn:
-        conn.execute(text("UPDATE users SET cur_comp = :comp_id WHERE id = :user_id"),
-                     {"comp_id": comp_id, "user_id": registered_user["user"]["id"]})
-        conn.commit()
+    headers_manager = {"Authorization": f"Bearer {registered_manager['token']}"}
+    client.post("/participants", json={"competition_id": comp_id, "user_id": registered_user["user"]["id"]}, headers=headers_manager)
 
     response = client.get(f"/leaderboard/{comp_id}")
     assert response.status_code == 200

@@ -5,6 +5,10 @@ from datetime import datetime  # Для работы с датами и врем
 import uuid  # Для генерации уникальных идентификаторов
 
 
+def unique_username():
+    return "t" + uuid.uuid4().hex
+
+
 def unique_email():
     """
     Генерирует уникальный email для каждого теста.
@@ -32,6 +36,7 @@ def registered_user(client):
     res = client.post("/register", json={
         "first_name": "User",  # Имя пользователя
         "last_name": "Test",  # Фамилия пользователя
+        "username": unique_username(),
         "email": email,  # Уникальный email
         "password": password  # Пароль пользователя
     })
@@ -61,6 +66,7 @@ def sample_task_status(client, registered_user):
     admin = client.post("/users", json={
         "first_name": "Admin",  # Имя администратора
         "last_name": "Test",  # Фамилия администратора
+        "username": unique_username(),
         "email": admin_email,  # Уникальный email
         "password": "adminpass"  # Пароль администратора
     }).json()
@@ -106,6 +112,7 @@ def sample_tag(client, registered_user):
     admin = client.post("/users", json={
         "first_name": "Admin",  # Имя администратора
         "last_name": "Test",  # Фамилия администратора
+        "username": unique_username(),
         "email": admin_email,  # Уникальный email
         "password": "adminpass"  # Пароль администратора
     }).json()
@@ -331,6 +338,7 @@ def test_chat_create_for_multiple_users(client, registered_user, sample_task_sta
     other = client.post("/register", json={
         "first_name": "Other",  # Имя второго пользователя
         "last_name": "User",  # Фамилия второго пользователя
+        "username": unique_username(),
         "email": unique_email(),  # Уникальный email
         "password": "pass123"  # Пароль
     }).json()

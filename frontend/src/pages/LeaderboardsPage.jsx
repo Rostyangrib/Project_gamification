@@ -1,227 +1,773 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import {
+  CheckIcon,
+  ChevronIcon,
+  CloseIcon,
+  SearchIcon,
+  StarIcon,
+  TrophyIcon,
+  UsersIcon,
+} from '../components/DashboardIcons.jsx';
+import {
+  competitionProgress,
+  competitionState,
+  countdownParts,
+  filterCompetitionTasks,
+  padNumber,
+  pluralize,
+  pluralizeWord,
+} from '../utils/dashboard.js';
+import styles from '../styles/LeaderboardsPage.module.css';
 
-const LeaderboardsPage = () => {
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [competitionId, setCompetitionId] = useState(null);
-  const api = useApi();
-  const { user, isAuthenticated } = useAuth();
-  const navigate = useNavigate();
+const PAGE_SIZE = 8;
+
+const roleLabels = {
+  user: 'Сотрудник',
+  manager: 'Менеджер',
+  admin: 'Администратор',
+  guest: 'Гость',
+};
+
+const shortDateFormatter = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+const numberFormatter = new Intl.NumberFormat('ru-RU');
+
+const statusLabels = {
+  active: 'Активно',
+  upcoming: 'Предстоящее',
+  finished: 'Завершено',
+  unknown: 'Даты не указаны',
+};
+
+const formatDate = (value) => (value ? shortDateFormatter.format(new Date(value)) : '—');
+
+const formatParticipantsCount = (count) =>
+  pluralize(count, ['участник', 'участника', 'участников']);
+
+function CountdownDisplay({ endDate, state }) {
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    // Проверка доступа: страница доступна только для обычных пользователей
-    if (!isAuthenticated) {
-      navigate('/login');
-      return;
-    }
+    setNow(new Date());
+    if (!endDate || state === 'finished') return undefined;
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, [endDate, state]);
 
-    if (user?.role !== 'user') {
-      navigate('/');
-      return;
-    }
-
-    document.title = 'Список лидеров | Геймификация предприятий';
-    const link = document.querySelector("link[rel~='icon']") || document.createElement('link');
-    link.rel = 'icon';
-    link.href = '/favicon-trophy.svg';
-    document.head.appendChild(link);
-
-    const fetchLeaderboard = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-
-        // Определяем competition_id для текущего пользователя.
-        // 1) Пробуем взять из контекста (после логина фронт там хранит пользователя)
-        // 2) Пробуем получить свежий /users/me
-        // 3) Фоллбек — 1 (чтобы страница не падала)
-        let resolvedCompId = user?.cur_comp ?? null;
-        try {
-          const me = await api.get('/users/me');
-          if (me?.cur_comp != null) {
-            resolvedCompId = me.cur_comp;
-          }
-        } catch (meErr) {
-          console.warn('Не удалось получить /users/me:', meErr);
-        }
-        if (resolvedCompId == null) {
-          resolvedCompId = 1;
-        }
-        setCompetitionId(resolvedCompId);
-
-        const data = await api.get(`/leaderboard/${resolvedCompId}`);
-
-        const usersArray = Array.isArray(data) ? data : [];
-        const sortedUsers = usersArray
-          .map((u) => ({
-            first_name: u.first_name || '',
-            last_name: u.last_name || '',
-            total_points: Number(u.total_points) || 0,
-          }))
-          .sort((a, b) => b.total_points - a.total_points);
-
-        setUsers(sortedUsers);
-      } catch (err) {
-        console.error('Ошибка загрузки лидеров:', err);
-        setError(err.message || 'Не удалось загрузить лидеров');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchLeaderboard();
-  }, [isAuthenticated, user?.role, navigate]);
-
-  const getRankIcon = (rank) => {
-    if (rank === 1) {
-      return (
-        <div className="flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br from-yellow-400 to-yellow-600 dark:from-yellow-500 dark:to-yellow-700 shadow-md">
-          <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
-            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-          </svg>
-        </div>
-      );
-    }
-    if (rank === 2) {
-      return (
-        <div className="flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br from-gray-300 to-gray-500 dark:from-gray-500 dark:to-gray-700 shadow-md">
-          <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
-            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-          </svg>
-        </div>
-      );
-    }
-    if (rank === 3) {
-      return (
-        <div className="flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 dark:from-orange-500 dark:to-orange-700 shadow-md">
-          <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
-            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-          </svg>
-        </div>
-      );
-    }
+  const parts = countdownParts(endDate, now);
+  if (!parts || state === 'finished' || parts.expired) {
     return (
-      <span className="text-base font-semibold text-gray-700 dark:text-gray-300">
-        {rank}
-      </span>
+      <div className={styles.countdownBox}>
+        <div className={styles.countdownUnit}>
+          <strong>00</strong>
+          <span>Соревнование завершено</span>
+        </div>
+      </div>
     );
-  };
-
-  const getRowStyle = (rank) => {
-    if (rank === 1) {
-      return 'bg-yellow-50/50 dark:bg-yellow-900/20 border-l-2 border-yellow-400 dark:border-yellow-600';
-    }
-    if (rank === 2) {
-      return 'bg-gray-50/50 dark:bg-gray-700/30 border-l-2 border-gray-400 dark:border-gray-600';
-    }
-    if (rank === 3) {
-      return 'bg-orange-50/50 dark:bg-orange-900/20 border-l-2 border-orange-400 dark:border-orange-600';
-    }
-    return 'hover:bg-gray-50 dark:hover:bg-gray-700/30';
-  };
-
-  // Проверка доступа перед рендерингом
-  if (!isAuthenticated || user?.role !== 'user') {
-    return null;
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-purple-50 to-pink-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900 p-4 sm:p-6">
-      <div className="max-w-7xl mx-auto">
-        <div className="mb-8 text-center">
-          <h1 className="text-4xl sm:text-5xl font-bold bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 dark:from-indigo-400 dark:via-purple-400 dark:to-pink-400 bg-clip-text text-transparent mb-2">
-            Список лидеров
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400 text-sm sm:text-base">
-            Рейтинг участников по набранным очкам
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl dark:shadow-2xl overflow-hidden border border-gray-200 dark:border-gray-700">
-          {loading ? (
-            <div className="text-center py-16">
-              <div className="inline-block h-12 w-12 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent dark:border-indigo-400"></div>
-              <p className="mt-4 text-gray-600 dark:text-gray-300 font-medium">Загрузка лидеров...</p>
-            </div>
-          ) : error ? (
-            <div className="text-center py-16">
-              <div className="mb-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30">
-                <svg className="h-8 w-8 text-red-500 dark:text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                </svg>
-              </div>
-              <p className="text-red-500 dark:text-red-400 font-medium">{error}</p>
-            </div>
-          ) : users.length === 0 ? (
-            <div className="text-center py-16">
-              <div className="mb-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-gray-100 dark:bg-gray-700">
-                <svg className="h-8 w-8 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-              </div>
-              <p className="text-gray-500 dark:text-gray-400 font-medium">Нет данных</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                <thead className="bg-gray-50 dark:bg-gray-700/50">
-                  <tr>
-                    <th scope="col" className="px-4 sm:px-6 py-4 text-left text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Место
-                    </th>
-                    <th scope="col" className="px-4 sm:px-6 py-4 text-left text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Участник
-                    </th>
-                    <th scope="col" className="px-4 sm:px-6 py-4 text-right text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
-                      Очки
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                  {users.map((user, index) => {
-                    const rank = index + 1;
-                    return (
-                      <tr
-                        key={rank}
-                        className={`transition-colors duration-150 ${getRowStyle(rank)}`}
-                      >
-                        <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                          <div className="flex items-center">
-                            {getRankIcon(rank)}
-                          </div>
-                        </td>
-                        <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                          <div className="flex items-center space-x-2">
-                            <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                              {user.first_name} {user.last_name}
-                            </span>
-                            {rank === 1 && (
-                              <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-yellow-200 dark:bg-yellow-800 text-yellow-800 dark:text-yellow-200">
-                                Чемпион
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-4 sm:px-6 py-4 whitespace-nowrap text-right">
-                          <span className="inline-flex items-center px-3 py-1 text-sm font-semibold rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200">
-                            {user.total_points}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+    <div className={styles.countdownBox} aria-label="Обратный отсчет">
+      <div className={styles.countdownUnit}>
+        <strong>{padNumber(parts.days)}</strong>
+        <span>{pluralizeWord(parts.days, ['день', 'дня', 'дней'])}</span>
+      </div>
+      <span className={styles.countdownColon}>:</span>
+      <div className={styles.countdownUnit}>
+        <strong>{padNumber(parts.hours)}</strong>
+        <span>{pluralizeWord(parts.hours, ['час', 'часа', 'часов'])}</span>
+      </div>
+      <span className={styles.countdownColon}>:</span>
+      <div className={styles.countdownUnit}>
+        <strong>{padNumber(parts.minutes)}</strong>
+        <span>{pluralizeWord(parts.minutes, ['минута', 'минуты', 'минут'])}</span>
+      </div>
+      <span className={styles.countdownColon}>:</span>
+      <div className={styles.countdownUnit}>
+        <strong>{padNumber(parts.seconds)}</strong>
+        <span>{pluralizeWord(parts.seconds, ['секунда', 'секунды', 'секунд'])}</span>
       </div>
     </div>
   );
+}
+
+const getInitials = (firstName, lastName, username) => {
+  const parts = [firstName, lastName].filter(Boolean);
+  if (parts.length > 0) {
+    return parts.map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+  }
+  return (username || 'У').slice(0, 2).toUpperCase() || 'У';
 };
 
-export default LeaderboardsPage;
+const getRoleAvatarClass = (role) => {
+  if (role === 'admin') return styles.avatarAdmin;
+  if (role === 'manager') return styles.avatarManager;
+  return styles.avatarUser;
+};
+
+export default function LeaderboardsPage() {
+  const api = useApi();
+  const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [competitions, setCompetitions] = useState([]);
+  const [competitionId, setCompetitionId] = useState(null);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const pageRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  const isManagement = user?.role === 'manager' || user?.role === 'admin';
+
+  // Горячая клавиша '/' для быстрого фокуса поиска (Emil craft)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (
+        e.key === '/' &&
+        document.activeElement !== searchInputRef.current &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Проверка авторизации
+  useEffect(() => {
+    if (!isAuthenticated) {
+      navigate('/login', { replace: true });
+      return;
+    }
+    document.title = 'Список лидеров | Геймификация предприятий';
+  }, [isAuthenticated, navigate]);
+
+  // Загрузка соревнований и задач
+  useEffect(() => {
+    let active = true;
+
+    const init = async () => {
+      try {
+        setLoading(true);
+        setError('');
+
+        const compPromise = isManagement
+          ? api.get('/competitions').catch(() => api.get('/users/me/competitions'))
+          : api.get('/users/me/competitions');
+
+        const [me, competitionsList, taskData] = await Promise.all([
+          api.get('/users/me').catch(() => null),
+          compPromise,
+          api.get('/tasks').catch(() => []),
+        ]);
+
+        if (!active) return;
+
+        const normalizedCompetitions = Array.isArray(competitionsList) ? competitionsList : [];
+        setCompetitions(normalizedCompetitions);
+        setTasks(Array.isArray(taskData) ? taskData : []);
+
+        const requestedCompetitionId = Number(searchParams.get('competitionId'));
+        const resolvedCompId =
+          (normalizedCompetitions.some((item) => item.id === requestedCompetitionId) && requestedCompetitionId) ||
+          me?.current_competition_id ||
+          (normalizedCompetitions.length > 0 ? normalizedCompetitions[0].id : null);
+
+        setCompetitionId(resolvedCompId);
+      } catch (err) {
+        if (active) setError(err.message || 'Не удалось загрузить данные');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    if (isAuthenticated) {
+      init();
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, isManagement]);
+
+  // Загрузка лидерборда выбранного соревнования
+  useEffect(() => {
+    if (!competitionId) {
+      setLeaderboard([]);
+      return;
+    }
+
+    let active = true;
+
+    const loadLeaderboard = async () => {
+      try {
+        setLeaderboardLoading(true);
+        setError('');
+        const data = await api.get(`/leaderboard/${competitionId}`);
+        if (!active) return;
+
+        const usersArray = Array.isArray(data) ? data : [];
+        const sortedUsers = usersArray
+          .map((u, idx) => ({
+            id: u.user_id || u.id || `user-${idx}`,
+            user_id: u.user_id || u.id || null,
+            first_name: u.first_name || '',
+            last_name: u.last_name || '',
+            score: Number(u.score) || 0,
+            department: u.department || null,
+          }))
+          .sort((a, b) => b.score - a.score)
+          .map((u, index) => ({
+            ...u,
+            rank: index + 1,
+          }));
+
+        setLeaderboard(sortedUsers);
+        setPage(1);
+      } catch (err) {
+        if (active) setError(err.message || 'Не удалось загрузить рейтинг лидеров');
+      } finally {
+        if (active) setLeaderboardLoading(false);
+      }
+    };
+
+    loadLeaderboard();
+    return () => {
+      active = false;
+    };
+  }, [competitionId]);
+
+  const handleCompetitionChange = (value) => {
+    const nextId = value ? Number(value) : null;
+    setCompetitionId(nextId);
+    if (nextId) {
+      setSearchParams({ competitionId: String(nextId) });
+    } else {
+      setSearchParams({});
+    }
+  };
+
+  const currentCompetition = useMemo(
+    () => competitions.find((c) => c.id === competitionId) || competitions[0] || null,
+    [competitions, competitionId]
+  );
+
+  const state = competitionState(currentCompetition);
+  const progress = competitionProgress(currentCompetition);
+
+  // Фильтрация лидеров по поиску
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return leaderboard;
+    return leaderboard.filter((u) =>
+      `${u.first_name} ${u.last_name}`.toLowerCase().includes(q)
+    );
+  }, [leaderboard, searchQuery]);
+
+  // Пагинация списка
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visibleUsers = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredUsers.slice(start, start + PAGE_SIZE);
+  }, [filteredUsers, safePage]);
+
+  // Метрики текущего пользователя
+  const myIndex = useMemo(() => {
+    if (!user || leaderboard.length === 0) return -1;
+    return leaderboard.findIndex(
+      (u) =>
+        (u.user_id && user.id && Number(u.user_id) === Number(user.id)) ||
+        (u.first_name === user.first_name && u.last_name === user.last_name)
+    );
+  }, [user, leaderboard]);
+
+  const myRank = myIndex >= 0 ? myIndex + 1 : null;
+  const myPoints = myIndex >= 0 ? leaderboard[myIndex].score : 0;
+  const leaderScore = leaderboard[0]?.score || 0;
+  const pointsToLeader = myRank === 1 ? 0 : Math.max(0, leaderScore - myPoints);
+
+  const competitionTasks = useMemo(
+    () => filterCompetitionTasks(tasks, competitionId),
+    [tasks, competitionId]
+  );
+  const completedTasksCount = useMemo(
+    () => competitionTasks.filter((t) => t.status_id === 3 || t.completed).length,
+    [competitionTasks]
+  );
+
+  const myDisplayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || 'Пользователь';
+  const myInitials = getInitials(user?.first_name, user?.last_name, user?.username);
+
+  const handleActionClick = () => {
+    if (isManagement) {
+      navigate(competitionId ? `/manager?competition=${competitionId}` : '/manager');
+    } else {
+      navigate('/');
+    }
+  };
+
+  useGSAP(
+    () => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+      gsap.from(`.${styles.pageHeader} > *`, {
+        y: 14,
+        opacity: 0,
+        duration: 0.55,
+        stagger: 0.08,
+        ease: 'power3.out',
+      });
+
+      gsap.from(`.${styles.heroCard}, .${styles.leaderboardSection}, .${styles.profileCard}`, {
+        y: 22,
+        scale: 0.985,
+        opacity: 0,
+        duration: 0.7,
+        stagger: 0.1,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+      });
+    },
+    { scope: pageRef }
+  );
+
+  useGSAP(
+    () => {
+      if (loading || leaderboardLoading || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      gsap.from(`.${styles.listRow}`, {
+        x: -12,
+        opacity: 0,
+        duration: 0.42,
+        stagger: 0.06,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity',
+      });
+    },
+    { scope: pageRef, dependencies: [competitionId, loading, leaderboardLoading] }
+  );
+
+  if (!isAuthenticated) return null;
+
+  return (
+    <main ref={pageRef} className={styles.page}>
+      {/* Верхний заголовок страницы */}
+      <header className={styles.pageHeader}>
+        <h1 className="platform-page-title">Список лидеров</h1>
+      </header>
+
+      {/* Hero-баннер соревнования: селектор соревнования на месте текста описания */}
+      <section className={`${styles.card} ${styles.heroCard}`}>
+        <div className={styles.heroGrid}>
+          {/* Левая часть: эмблема, статус и выбор соревнования при необходимости */}
+          <div className={styles.heroLeft}>
+            <div className={styles.heroEmblem} aria-hidden="true">
+              <TrophyIcon size={34} />
+            </div>
+            <div className={styles.heroInfo}>
+              <div className={styles.statusRow}>
+                <span
+                  className={`${styles.statusBadge} ${
+                    state === 'active'
+                      ? styles.statusActive
+                      : state === 'upcoming'
+                      ? styles.statusUpcoming
+                      : styles.statusFinished
+                  }`}
+                >
+                  <span className={styles.statusBadgeDot} aria-hidden="true" />
+                  {statusLabels[state]}
+                </span>
+                <span className={styles.dateRange}>
+                  {formatDate(currentCompetition?.start_date)} — {formatDate(currentCompetition?.end_date)}
+                </span>
+              </div>
+              <h2 className={styles.heroTitle} title={currentCompetition?.title || 'Соревнование не выбрано'}>
+                {currentCompetition?.title || 'Соревнование не выбрано'}
+              </h2>
+
+              {competitions.length > 1 && (
+                <div className={styles.competitionSelectWrapper}>
+                  <select
+                    className={styles.competitionSelect}
+                    aria-label="Выбрать соревнование"
+                    value={competitionId || ''}
+                    onChange={(e) => handleCompetitionChange(e.target.value)}
+                    disabled={loading}
+                  >
+                    {competitions.map((comp) => (
+                      <option key={comp.id} value={comp.id}>
+                        {comp.title}
+                      </option>
+                    ))}
+                  </select>
+                  <span className={styles.selectArrow} aria-hidden="true">
+                    <ChevronIcon direction="down" size={18} />
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Правая часть: прогресс времени и цифровой таймер окончания */}
+          <div className={styles.heroRight}>
+            <div className={styles.progressSection}>
+              <div className={styles.progressHeader}>
+                <span>Прогресс соревнования</span>
+                <span>{progress != null ? `${progress}%` : '–'}</span>
+              </div>
+              <div
+                className={styles.progressBar}
+                role="progressbar"
+                aria-label="Прогресс соревнования"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={progress ?? 0}
+              >
+                <div
+                  className={styles.progressFill}
+                  style={{ transform: `scaleX(${(progress ?? 0) / 100})` }}
+                />
+              </div>
+              <div className={styles.progressFooter}>
+                {state === 'finished' ? 'Соревнование окончено' : 'Период проведения'}
+              </div>
+            </div>
+
+            <CountdownDisplay
+              endDate={state === 'upcoming' ? currentCompetition?.start_date : currentCompetition?.end_date}
+              state={state}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Основной двухколоночный контент */}
+      <div className={styles.mainLayout}>
+        {/* Левая колонка: Таблица лидеров */}
+        <section className={`${styles.card} ${styles.leaderboardSection}`}>
+          <div className={styles.tableToolbar}>
+            <div className={styles.tableTitleGroup}>
+              <h3>Турнирная таблица</h3>
+              <span className={styles.countChip}>
+                <UsersIcon size={14} />
+                {formatParticipantsCount(filteredUsers.length)}
+              </span>
+            </div>
+
+            <div className={styles.tableControls}>
+              <div className={styles.searchInput}>
+                <SearchIcon size={16} />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Поиск участника..."
+                  aria-label="Поиск участника по имени"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    className={styles.searchClearButton}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setPage(1);
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label="Очистить поиск"
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                ) : (
+                  <kbd className={styles.searchKbd} aria-hidden="true">/</kbd>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Список лидеров */}
+          {loading || leaderboardLoading ? (
+            <div className={styles.skeletonContainer} role="status" aria-label="Загрузка списка участников">
+              {[1, 2, 3, 4, 5].map((item) => (
+                <div key={item} className={styles.skeletonRow}>
+                  <div className={styles.skeletonInfo}>
+                    <div className={styles.skeletonBadge} />
+                    <div className={styles.skeletonAvatar} />
+                    <div className={styles.skeletonDetails}>
+                      <div className={styles.skeletonLineShort} />
+                      <div className={styles.skeletonLineTiny} />
+                    </div>
+                  </div>
+                  <div className={styles.skeletonPill} />
+                </div>
+              ))}
+            </div>
+          ) : error ? (
+            <div className={styles.emptyState}>
+              <p className={styles.errorText}>{error}</p>
+            </div>
+          ) : filteredUsers.length === 0 ? (
+            <div className={styles.emptyStateContainer}>
+              <div className={styles.emptyIconCircle}>
+                <SearchIcon size={24} />
+              </div>
+              <h3 className={styles.emptyTitle}>
+                {searchQuery ? 'Участники не найдены' : 'Список участников пока пуст'}
+              </h3>
+              <p className={styles.emptyText}>
+                {searchQuery
+                  ? `По запросу «${searchQuery}» никого не найдено. Проверьте правильность написания или сбросьте фильтр.`
+                  : 'В выбранном соревновании пока нет зарегистрированных участников.'}
+              </p>
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.emptyResetButton}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPage(1);
+                  }}
+                >
+                  Сбросить поиск
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className={styles.listContainer} role="table" aria-label="Турнирная таблица участников">
+              {visibleUsers.map((u, idx) => {
+                const rank = u.rank || 1;
+                const isMe =
+                  user &&
+                  ((u.user_id && user.id && Number(u.user_id) === Number(user.id)) ||
+                    (u.first_name === user.first_name && u.last_name === user.last_name));
+
+                const isGold = rank === 1;
+                const isSilver = rank === 2;
+                const isBronze = rank === 3;
+
+                const rowClass = [
+                  styles.listRow,
+                  isGold ? styles.podiumGold : '',
+                  isSilver ? styles.podiumSilver : '',
+                  isBronze ? styles.podiumBronze : '',
+                  isMe ? styles.myRowHighlight : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                const rankClass = [
+                  styles.rankBadge,
+                  isGold ? styles.rankGold : '',
+                  isSilver ? styles.rankSilver : '',
+                  isBronze ? styles.rankBronze : '',
+                  !isGold && !isSilver && !isBronze ? styles.rankDefault : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                const pillClass = [
+                  styles.pointsPill,
+                  isMe ? styles.pointsPillMy : '',
+                  isGold && !isMe ? styles.pointsPillGold : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                const initials = getInitials(u.first_name, u.last_name);
+                const roleAvatarClass = getRoleAvatarClass(u.role);
+
+                return (
+                  <div
+                    key={u.id || `${u.first_name}-${u.last_name}-${rank}`}
+                    className={rowClass}
+                    role="row"
+                    style={{ animationDelay: `${Math.min(idx * 28, 220)}ms` }}
+                  >
+                    <div className={styles.participantInfo}>
+                      {/* Номер ранга 1, 2, 3 в цветном кружке или нейтральное число */}
+                      <div className={rankClass} aria-label={`Место: ${rank}`}>
+                        {rank}
+                      </div>
+
+                      {/* Аватар с инициалами в стиле /admin */}
+                      <div className={`${styles.avatar} ${roleAvatarClass} ${isMe ? styles.myAvatarRing : ''}`}>
+                        {initials}
+                      </div>
+
+                      {/* Данные участника */}
+                      <div className={styles.participantDetails}>
+                        <div className={styles.nameRow}>
+                          <strong>
+                            {u.first_name} {u.last_name}
+                          </strong>
+                          {isMe && <span className={styles.youBadge}>Вы</span>}
+                        </div>
+                        {u.department && (
+                          <div className={styles.participantMeta}>
+                            {u.department}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Очки участника без префикса «+» и с корректным русским склонением */}
+                    <div className={pillClass}>
+                      {numberFormatter.format(u.score)} {pluralizeWord(u.score, ['балл', 'балла', 'баллов'])}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Пагинация через классы CSS-модуля */}
+          {filteredUsers.length > PAGE_SIZE && (
+            <div className={styles.tableFooter}>
+              <span>
+                Показано {visibleUsers.length} из {filteredUsers.length} участников
+              </span>
+              <div className={styles.paginationControls}>
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className={styles.pageButton}
+                  aria-label="Предыдущая страница"
+                >
+                  <ChevronIcon direction="left" size={15} />
+                </button>
+                <span className={styles.pageInfo}>
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className={styles.pageButton}
+                  aria-label="Следующая страница"
+                >
+                  <ChevronIcon direction="right" size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Правая колонка: Профиль пользователя и 2x2 статистика */}
+        <aside className={`${styles.card} ${styles.profileCard}`}>
+          <div className={styles.profileAvatarBox}>
+            <div className={`${styles.largeAvatar} ${getRoleAvatarClass(user?.role)}`}>{myInitials}</div>
+          </div>
+
+          <h3 className={styles.profileName}>
+            {myDisplayName}{' '}
+            {myIndex >= 0 && (
+              <span className={styles.youBadge} style={{ verticalAlign: 'middle' }}>
+                Вы
+              </span>
+            )}
+          </h3>
+          <p className={styles.profileEmail}>{user?.email || user?.username || '–'}</p>
+          <p className={styles.profileRole}>
+            {roleLabels[user?.role] || 'Сотрудник платформы'}
+          </p>
+
+          {/* 2x2 Сетка метрик */}
+          <div className={styles.metricsGrid}>
+            {/* 1: Место */}
+            <div className={styles.metricTile}>
+              <div className={styles.tileHeader}>
+                <span>Место</span>
+                <div className={`${styles.tileIcon} ${styles.tileTrophy}`}>
+                  <TrophyIcon size={16} />
+                </div>
+              </div>
+              <div className={styles.tileValue}>
+                {myRank != null ? `${myRank}-е` : '–'}{' '}
+                <small>из {leaderboard.length || '–'}</small>
+              </div>
+            </div>
+
+            {/* 2: Баллы */}
+            <div className={styles.metricTile}>
+              <div className={styles.tileHeader}>
+                <span>Баллы</span>
+                <div className={`${styles.tileIcon} ${styles.tileStar}`}>
+                  <StarIcon size={16} />
+                </div>
+              </div>
+              <div className={styles.tileValue}>
+                {myIndex >= 0 ? numberFormatter.format(myPoints) : '0'}
+              </div>
+            </div>
+
+            {/* 3: Заданий */}
+            <div className={styles.metricTile}>
+              <div className={styles.tileHeader}>
+                <span>Заданий</span>
+                <div className={`${styles.tileIcon} ${styles.tileCheck}`}>
+                  <CheckIcon size={16} />
+                </div>
+              </div>
+              <div className={styles.tileValue}>
+                {completedTasksCount}{' '}
+                <small>из {competitionTasks.length || '–'}</small>
+              </div>
+            </div>
+
+            {/* 4: До 1-го места */}
+            <div className={styles.metricTile}>
+              <div className={styles.tileHeader}>
+                <span>До 1-го места</span>
+                <div className={`${styles.tileIcon} ${styles.tileZap}`}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                </div>
+              </div>
+              <div className={styles.tileValue}>
+                {myRank === 1
+                  ? 'Лидер'
+                  : myRank != null && leaderScore > myPoints
+                  ? numberFormatter.format(pointsToLeader)
+                  : '–'}{' '}
+                {myRank != null && myRank !== 1 && leaderScore > myPoints && <small>бал.</small>}
+              </div>
+            </div>
+          </div>
+
+          {/* Кнопка действия */}
+          <button
+            type="button"
+            className={styles.actionButton}
+            onClick={handleActionClick}
+          >
+            <span>{isManagement ? 'Управление соревнованием' : 'Открыть календарь заданий'}</span>
+            <ChevronIcon direction="right" size={16} />
+          </button>
+        </aside>
+      </div>
+    </main>
+  );
+}

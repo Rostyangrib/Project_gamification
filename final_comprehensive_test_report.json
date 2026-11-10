@@ -1,0 +1,47 @@
+{
+  "started_at": "2026-09-20T23:30:41.570935",
+  "completed_at": "2026-09-20T23:31:09.707938",
+  "total_tests": 8,
+  "passed": [
+    "Auth: Валидация пустой формы входа",
+    "Auth: Валидация формата email",
+    "Auth: Сообщение о неверных учетных данных",
+    "Auth: Валидация несовпадения паролей",
+    "Auth: Валидация формата username",
+    "Auth: Успешная регистрация нового пользователя",
+    "Auth: Успешный вход под администратором"
+  ],
+  "bugs": [
+    {
+      "id": "BUG-001",
+      "category": "Manager/Competitions",
+      "title": "Отсутствует предупреждение о пустых полях соревнования",
+      "expected": "Toast 'Заполните название и даты'",
+      "actual": "Toasts: ['G']",
+      "severity": "medium",
+      "screenshot": null,
+      "timestamp": "2026-09-20T23:31:04.171056"
+    }
+  ],
+  "ux_observations": [],
+  "console_errors": [
+    {
+      "context": "invalid_credentials",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "timestamp": 1789918246819
+    },
+    {
+      "context": "invalid_credentials",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/assets/index-97226982.js 77:5305 \"Ошибка авторизации:\" Error: Неверный email или пароль. Попробуйте снова.\n    at b (http://localhost:8000/assets/index-97226982.js:78:4595)",
+      "timestamp": 1789918246819
+    }
+  ],
+  "network_errors": [
+    {
+      "context": "invalid_credentials",
+      "message": "http://localhost:8000/login - Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    }
+  ]
+}

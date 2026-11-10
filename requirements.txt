@@ -4,6 +4,7 @@ sqlalchemy~=2.0.44
 psycopg2-binary
 python-dotenv~=1.2.1
 pydantic~=2.12.5
+pydantic-settings>=2.6.0
 python-jose[cryptography]
 passlib
 bcrypt==3.2.2
@@ -14,5 +15,6 @@ pytest-asyncio
 pytest-html
 pytest-metadata
 httpx
+python-multipart>=0.0.12
 uvicorn[standard]>=0.30.0
 gunicorn>=21.0.0

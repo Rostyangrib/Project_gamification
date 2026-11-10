@@ -1,0 +1,272 @@
+[
+  {
+    "page": "AuthPage",
+    "element": "Кнопка смены темы",
+    "action": "Кликнули переключатель темы (солнце/луна)",
+    "result": "Тема переключилась на светлую, визуальный контраст сохранен",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage",
+    "element": "Иконка глаза (показ пароля)",
+    "action": "Нажали на иконку глаза",
+    "result": "Пароль отобразился в открытом виде (type='text')",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage",
+    "element": "Кнопка 'Войти в систему'",
+    "action": "Нажали с пустыми полями",
+    "result": "Отображены ошибки: ['Электронная почта обязательна']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage",
+    "element": "Поле Email",
+    "action": "Ввели 'invalid-user-format@'",
+    "result": "Сообщения формы: ['Некорректный адрес электронной почты']",
+    "issue_type": "bug",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage/Регистрация",
+    "element": "Поля Имя и Фамилия",
+    "action": "Ввели строку длиной 100+ символов",
+    "result": "Текст корректно умещается с горизонтальной прокруткой инпута, верстка формы не разъехалась",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage/Регистрация",
+    "element": "Поле 'Имя пользователя'",
+    "action": "Ввели кириллицу и пробел",
+    "result": "Валидация сработала: ['Используйте строчные латинские буквы, цифры и символы _ - . @']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage/Регистрация",
+    "element": "Поля пароля",
+    "action": "Ввели пароль 3 символа и несовпадающий confirm",
+    "result": "Ошибки валидации: ['Пароль должен содержать не менее 6 символов', 'Пароли не совпадают']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AuthPage",
+    "element": "Вход администратора",
+    "action": "Авторизовались как admin@admin.com",
+    "result": "Успешный редирект на http://localhost:8000/manager",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "Navbar",
+    "element": "Главное меню",
+    "action": "Отображение ссылок",
+    "result": "Доступные разделы: ['Соревнования', 'Список лидеров', 'Статистика', 'MCP-ассистент', 'Администрирование']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Карточки метрик",
+    "action": "Рендеринг верхних KPI",
+    "result": "Метрики: ['ВСЕГО СОРЕВНОВАНИЙ - 6 - В системе за все время - АКТИВНЫЕ ТУРНИРЫ - Live - 2 - Доступны участникам - ВСЕГО УЧАСТНИКОВ - 6 - Зарегистрировано в базе - ВЫПОЛНЕНО ЗАДАНИЙ - 14 - Решено и зачтено', 'ВСЕГО СОРЕВНОВАНИЙ - 6 - В системе за все время', 'ВСЕГО СОРЕВНОВАНИЙ', 'ВСЕГО СОРЕВНОВАНИЙ']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Фильтр 'Все\n6'",
+    "action": "Кликнули по вкладке статуса",
+    "result": "Активное состояние=False",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Фильтр 'Активные\n2'",
+    "action": "Кликнули по вкладке статуса",
+    "result": "Активное состояние=False",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Фильтр 'Предстоящие\n1'",
+    "action": "Кликнули по вкладке статуса",
+    "result": "Активное состояние=False",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Фильтр 'Завершённые\n3'",
+    "action": "Кликнули по вкладке статуса",
+    "result": "Активное состояние=False",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Поиск соревнований",
+    "action": "Ввели несуществующий запрос",
+    "result": "Отображен заглушечный текст: ['Ничего не найдено\\nПопробуйте изменить параметры поиска или сбросить активные фильтры.\\nСбросить все фильтры', 'Ничего не найдено']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage",
+    "element": "Кнопка 'Создать соревнование'",
+    "action": "Кликнули для открытия модалки",
+    "result": "Модалка открылась по центру экрана с затемненным бэкдропом",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Модалка",
+    "element": "Клавиша Escape",
+    "action": "Нажали Esc при открытой модалке",
+    "result": "Модальное окно закрылось",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Модалка",
+    "element": "Кнопка 'Добавить задание'",
+    "action": "Нажали + Добавить задание",
+    "result": "Количество черновиков задач стало: 4",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Модалка",
+    "element": "Кнопка удаления черновика задачи (крестик)",
+    "action": "Нажали крестик у Задания #2",
+    "result": "Черновик удален, осталось: 2",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Модалка",
+    "element": "Поле 'Название соревнования'",
+    "action": "Ввели 270+ символов с эмодзи",
+    "result": "Инпут вмещает символы без вылета за границы формы",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Модалка",
+    "element": "Список выбора участников",
+    "action": "Кликнули чекбоксы 2 участников",
+    "result": "Чекбоксы отметились, стили выделились",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Модалка",
+    "element": "Кнопка 'Создать соревнование'",
+    "action": "Отправили валидную форму",
+    "result": "Сообщение от системы: ['G']",
+    "issue_type": "works_ok",
+    "severity": "high",
+    "notes": ""
+  },
+  {
+    "page": "ManagerPage/Таблица",
+    "element": "Клик по строке соревнования",
+    "action": "Раскрыли аккордеон соревнования",
+    "result": "Панель деталей раскрылась с плавным переходом",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "AdminPage/Статусы",
+    "element": "Таблица статусов задач",
+    "action": "Просмотр справочника",
+    "result": "Отображено статусов: 5",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "Leaderboards",
+    "element": "Горячая клавиша '/'",
+    "action": "Нажали клавишу /",
+    "result": "Фокус перемещен в поле поиска: True",
+    "issue_type": "works_ok",
+    "severity": "low",
+    "notes": ""
+  },
+  {
+    "page": "Statistics",
+    "element": "Кнопка 'Экспорт CSV'",
+    "action": "Нажали экспорт",
+    "result": "Запрос на скачивание CSV сформирован без зависания UI",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "ProfilePage",
+    "element": "Поле Email в профиле",
+    "action": "Ввели 'invalid_email_format' и сохранили",
+    "result": "Ошибки: []",
+    "issue_type": "ux_flaw",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "TaskDetails",
+    "element": "Карточка задачи #1",
+    "action": "Открыли /tasks/1",
+    "result": "Заголовок задачи: Ошибка загрузки задачи",
+    "issue_type": "bug",
+    "severity": "high",
+    "notes": ""
+  },
+  {
+    "page": "TaskDetails",
+    "element": "Кнопка 'Назад'",
+    "action": "Кликнули кнопку возврата",
+    "result": "Вернулись на http://localhost:8000/profile",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  },
+  {
+    "page": "Assistant",
+    "element": "Экран MCP Ассистента",
+    "action": "Открыли /assistant",
+    "result": "Заголовки интерфейса: ['Рабочее пространство', 'Диалог', 'Результаты']",
+    "issue_type": "works_ok",
+    "severity": "medium",
+    "notes": ""
+  }
+]

@@ -1,57 +1,176 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useApi } from '../api/client.js';
+import { getStatusStyle } from '../utils/taskStatusSemantics.js';
+import {
+  UsersIcon,
+  TrophyIcon,
+  TagIcon,
+  WorkflowIcon,
+  SearchIcon,
+  PlusIcon,
+  EditIcon,
+  TrashIcon,
+  CheckIcon,
+  CloseIcon,
+  RefreshIcon,
+  ShieldIcon,
+  CopyIcon,
+  AlertTriangleIcon,
+  FilterIcon,
+  ChevronIcon,
+} from '../components/DashboardIcons.jsx';
+
+// Хук доступности для модальных окон: блокировка скролла body и обработка клавиши Escape
+const useModalA11y = (isOpen, onClose) => {
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+};
+
+// Хук адаптации к вестибулярным нарушениям пользователя (prefers-reduced-motion)
+const usePrefersReducedMotion = () => {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mediaQuery.matches);
+    const handler = (e) => setPrefersReducedMotion(e.matches);
+    mediaQuery.addEventListener('change', handler);
+    return () => mediaQuery.removeEventListener('change', handler);
+  }, []);
+  return prefersReducedMotion;
+};
+
+// Конфигурация ролей с контрастным фирменным акцентом (WCAG AA: #c9351b на #fff6f3 дает 4.92:1)
+const ROLE_CONFIG = {
+  admin: {
+    label: 'Администратор',
+    badgeClass: 'bg-[#fff6f3] text-[#c9351b] border-[#f04a2d]/30 dark:bg-[#3b2928]/70 dark:text-[#ff785f] dark:border-[#ff785f]/40',
+    avatarBg: 'bg-[#f04a2d] text-white',
+    icon: ShieldIcon,
+  },
+  manager: {
+    label: 'Менеджер',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+    avatarBg: 'bg-emerald-600 text-white',
+    icon: TrophyIcon,
+  },
+  user: {
+    label: 'Сотрудник',
+    badgeClass: 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700',
+    avatarBg: 'bg-slate-600 text-white',
+    icon: UsersIcon,
+  }
+};
+
+const USERS_PER_PAGE = 15;
 
 const AdminPage = () => {
   const { isAuthenticated, user } = useAuth();
   const api = useApi();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pageRef = useRef(null);
+  const contentRef = useRef(null);
 
-  // Состояние для всех сущностей
+  // Синхронизация активной вкладки с URL: 'users' | 'rewards' | 'tags' | 'statuses'
+  const activeTab = useMemo(() => {
+    const tab = searchParams.get('tab');
+    if (['users', 'rewards', 'tags', 'statuses'].includes(tab)) {
+      return tab;
+    }
+    return 'users';
+  }, [searchParams]);
+
+  const setActiveTab = useCallback((newTab) => {
+    setSearchParams({ tab: newTab });
+  }, [setSearchParams]);
+
+  // Данные
   const [rewardTypes, setRewardTypes] = useState([]);
   const [tags, setTags] = useState([]);
   const [taskStatuses, setTaskStatuses] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
-  
-  // Состояние загрузки и ошибок
+
+  // Состояния загрузки
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  
-  // Состояние для форм редактирования
-  const [editingRewardType, setEditingRewardType] = useState(null);
-  const [editingTag, setEditingTag] = useState(null);
-  const [editingTaskStatus, setEditingTaskStatus] = useState(null);
-  const [editingUser, setEditingUser] = useState(null);
-  const [editingUserPassword, setEditingUserPassword] = useState('');
-  
-  // Состояние для новых записей
-  const [newRewardType, setNewRewardType] = useState({ code: '', name: '', description: '' });
-  const [newTag, setNewTag] = useState({ name: '' });
-  const [newTaskStatus, setNewTaskStatus] = useState({ code: '', name: '' });
-  
-  // Состояние для поиска пользователей
+  const [actionLoading, setActionLoading] = useState(false);
+
+  // Уведомления (Toast)
+  const [toast, setToast] = useState(null);
+
+  // Поиск и фильтры пользователей
   const [userSearchText, setUserSearchText] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('all');
+  const [userSortBy, setUserSortBy] = useState('name_asc');
+  const [copiedEmailId, setCopiedEmailId] = useState(null);
+  const [userPage, setUserPage] = useState(1);
+
+  // Поиск справочников
+  const [rewardSearch, setRewardSearch] = useState('');
+  const [tagSearch, setTagSearch] = useState('');
+  const [statusSearch, setStatusSearch] = useState('');
+
+  // Модальные окна
+  const [modalState, setModalState] = useState(null);
+
+  // Инлайн-редактирование тега
+  const [inlineEditingTag, setInlineEditingTag] = useState(null);
+
+  // Диалог подтверждения удаления
+  const [confirmDialog, setConfirmDialog] = useState(null);
+
+  // Доступность диалога удаления
+  useModalA11y(Boolean(confirmDialog), () => {
+    if (!actionLoading) setConfirmDialog(null);
+  });
+
+  useGSAP(() => {
+    if (!isAuthenticated || user?.role !== 'admin' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    gsap.fromTo(
+      contentRef.current,
+      { autoAlpha: 0, scale: 0.995 },
+      { autoAlpha: 1, scale: 1, duration: 0.55, ease: 'power3.out', clearProps: 'opacity,visibility,transform' }
+    );
+  }, { scope: pageRef, dependencies: [isAuthenticated, user?.role] });
+
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3500);
+  };
 
   useEffect(() => {
-    document.title = 'Панель администратора | Геймификация предприятий';
-    const link = document.querySelector("link[rel~='icon']") || document.createElement('link');
-    link.rel = 'icon';
-    link.href = '/favicon-g.svg';
-    document.head.appendChild(link);
-
-    // Проверка авторизации и прав администратора
+    document.title = 'Панель администратора | Геймификация';
     if (!isAuthenticated) {
       navigate('/login');
       return;
     }
-
     if (user?.role !== 'admin') {
       navigate('/');
       return;
     }
-
     loadAllData();
   }, [isAuthenticated, user, navigate]);
 
@@ -62,789 +181,1826 @@ const AdminPage = () => {
         api.get('/reward-types'),
         api.get('/tags'),
         api.get('/task-statuses'),
-        api.get('/users')
+        api.get('/users'),
       ]);
-      
       setRewardTypes(rewardTypesData || []);
       setTags(tagsData || []);
       setTaskStatuses(taskStatusesData || []);
       setAllUsers(usersData || []);
     } catch (err) {
       console.error('Ошибка загрузки данных:', err);
-      setError('Не удалось загрузить данные');
+      showToast('error', 'Не удалось загрузить системные данные');
     } finally {
       setLoading(false);
     }
   };
 
-  // ========== REWARD TYPES ==========
-  const handleCreateRewardType = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    
-    if (!newRewardType.code.trim() || !newRewardType.name.trim()) {
-      setError('Заполните обязательные поля (код и название)');
-      return;
-    }
-
+  // ================= REWARD TYPES CRUD =================
+  const handleSaveRewardType = async (formData) => {
     try {
-      setLoading(true);
-      await api.post('/reward-types', newRewardType);
-      setSuccess('Тип награды успешно создан!');
-      setNewRewardType({ code: '', name: '', description: '' });
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка создания типа награды:', err);
-      setError(err.message || 'Не удалось создать тип награды');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpdateRewardType = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      setLoading(true);
-      await api.put(`/reward-types/${editingRewardType.id}`, {
-        code: editingRewardType.code,
-        name: editingRewardType.name,
-        description: editingRewardType.description || null
-      });
-      setSuccess('Тип награды успешно обновлён!');
-      setEditingRewardType(null);
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка обновления типа награды:', err);
-      setError(err.message || 'Не удалось обновить тип награды');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeleteRewardType = async (id) => {
-    if (!window.confirm('Вы уверены, что хотите удалить этот тип награды?')) {
-      return;
-    }
-
-    try {
-      setLoading(true);
-      await api.delete(`/reward-types/${id}`);
-      setSuccess('Тип награды успешно удалён!');
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка удаления типа награды:', err);
-      setError(err.message || 'Не удалось удалить тип награды');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ========== TAGS ==========
-  const handleCreateTag = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    
-    if (!newTag.name.trim()) {
-      setError('Введите название тега');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      await api.post('/tags', newTag);
-      setSuccess('Тег успешно создан!');
-      setNewTag({ name: '' });
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка создания тега:', err);
-      setError(err.message || 'Не удалось создать тег');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpdateTag = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      setLoading(true);
-      await api.put(`/tags/${editingTag.id}`, {
-        name: editingTag.name
-      });
-      setSuccess('Тег успешно обновлён!');
-      setEditingTag(null);
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка обновления тега:', err);
-      setError(err.message || 'Не удалось обновить тег');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeleteTag = async (id) => {
-    if (!window.confirm('Вы уверены, что хотите удалить этот тег?')) {
-      return;
-    }
-
-    try {
-      setLoading(true);
-      await api.delete(`/tags/${id}`);
-      setSuccess('Тег успешно удалён!');
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка удаления тега:', err);
-      setError(err.message || 'Не удалось удалить тег');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ========== TASK STATUSES ==========
-  const handleCreateTaskStatus = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    
-    if (!newTaskStatus.code.trim() || !newTaskStatus.name.trim()) {
-      setError('Заполните обязательные поля (код и название)');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      await api.post('/task-statuses', newTaskStatus);
-      setSuccess('Статус задачи успешно создан!');
-      setNewTaskStatus({ code: '', name: '' });
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка создания статуса задачи:', err);
-      setError(err.message || 'Не удалось создать статус задачи');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpdateTaskStatus = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      setLoading(true);
-      await api.put(`/task-statuses/${editingTaskStatus.id}`, {
-        code: editingTaskStatus.code,
-        name: editingTaskStatus.name
-      });
-      setSuccess('Статус задачи успешно обновлён!');
-      setEditingTaskStatus(null);
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка обновления статуса задачи:', err);
-      setError(err.message || 'Не удалось обновить статус задачи');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeleteTaskStatus = async (id) => {
-    if (!window.confirm('Вы уверены, что хотите удалить этот статус задачи?')) {
-      return;
-    }
-
-    try {
-      setLoading(true);
-      await api.delete(`/task-statuses/${id}`);
-      setSuccess('Статус задачи успешно удалён!');
-      await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Ошибка удаления статуса задачи:', err);
-      setError(err.message || 'Не удалось удалить статус задачи');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ========== USERS ==========
-  const handleUpdateUser = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      setLoading(true);
-      const updateData = {
-        first_name: editingUser.first_name,
-        last_name: editingUser.last_name,
-        email: editingUser.email,
-        role: editingUser.role
-      };
-      
-      // Добавляем пароль только если он был введен
-      if (editingUserPassword.trim()) {
-        updateData.password = editingUserPassword;
+      setActionLoading(true);
+      if (modalState?.type === 'edit_reward') {
+        await api.put(`/reward-types/${formData.id}`, {
+          code: formData.code.trim(),
+          name: formData.name.trim(),
+          description: formData.description?.trim() || null,
+        });
+        showToast('success', `Тип награды «${formData.name}» обновлен`);
+      } else {
+        await api.post('/reward-types', {
+          code: formData.code.trim(),
+          name: formData.name.trim(),
+          description: formData.description?.trim() || null,
+        });
+        showToast('success', `Тип награды «${formData.name}» успешно создан`);
       }
-      
-      await api.put(`/admin/users/${editingUser.id}`, updateData);
-      setSuccess('Данные пользователя успешно обновлены!');
-      setEditingUser(null);
-      setEditingUserPassword('');
+      setModalState(null);
       await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      console.error('Ошибка обновления пользователя:', err);
-      setError(err.message || 'Не удалось обновить данные пользователя');
+      showToast('error', err.message || 'Ошибка сохранения типа награды');
     } finally {
-      setLoading(false);
+      setActionLoading(false);
     }
   };
 
-  const handleDeleteUser = async (userId) => {
-    if (!window.confirm('Вы уверены, что хотите удалить этого пользователя? Все его задачи и награды будут также удалены.')) {
-      return;
-    }
+  const handleDeleteRewardType = (rt) => {
+    setConfirmDialog({
+      title: 'Удалить тип награды?',
+      message: `Вы собираетесь удалить тип награды «${rt.name}» (${rt.code}). Это действие необратимо.`,
+      confirmLabel: 'Удалить',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          setActionLoading(true);
+          await api.delete(`/reward-types/${rt.id}`);
+          showToast('success', 'Тип награды удалён');
+          await loadAllData();
+        } catch (err) {
+          showToast('error', err.message || 'Не удалось удалить тип награды');
+        } finally {
+          setActionLoading(false);
+          setConfirmDialog(null);
+        }
+      },
+    });
+  };
 
+  // ================= TAGS CRUD =================
+  const handleUpdateTagInline = async (tagId, newName) => {
+    if (!newName.trim()) return;
     try {
-      setLoading(true);
-      await api.delete(`/admin/users/${userId}`);
-      setSuccess('Пользователь успешно удалён!');
+      setActionLoading(true);
+      await api.put(`/tags/${tagId}`, { name: newName.trim() });
+      showToast('success', 'Тег успешно обновлён');
+      setInlineEditingTag(null);
       await loadAllData();
-      setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      console.error('Ошибка удаления пользователя:', err);
-      setError(err.message || 'Не удалось удалить пользователя');
+      showToast('error', err.message || 'Не удалось обновить тег');
     } finally {
-      setLoading(false);
+      setActionLoading(false);
     }
   };
 
-  // Фильтрация пользователей по поисковому запросу
-  const filteredUsers = allUsers.filter((userItem) => {
-    if (!userSearchText.trim()) {
-      return true;
+  const handleDeleteTag = (tag) => {
+    setConfirmDialog({
+      title: 'Удалить тег?',
+      message: `Удалить тег «${tag.name}»? Все привязки этого тега к задачам будут также удалены.`,
+      confirmLabel: 'Удалить тег',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          setActionLoading(true);
+          await api.delete(`/tags/${tag.id}`);
+          showToast('success', 'Тег удалён');
+          await loadAllData();
+        } catch (err) {
+          showToast('error', err.message || 'Не удалось удалить тег');
+        } finally {
+          setActionLoading(false);
+          setConfirmDialog(null);
+        }
+      },
+    });
+  };
+
+  // ================= TASK STATUSES CRUD =================
+  const handleSaveTaskStatus = async (formData) => {
+    try {
+      setActionLoading(true);
+      if (modalState?.type === 'edit_status') {
+        await api.put(`/task-statuses/${formData.id}`, {
+          code: formData.code.trim(),
+          name: formData.name.trim(),
+        });
+        showToast('success', `Статус «${formData.name}» обновлен`);
+      } else {
+        await api.post('/task-statuses', {
+          code: formData.code.trim(),
+          name: formData.name.trim(),
+        });
+        showToast('success', `Статус «${formData.name}» создан`);
+      }
+      setModalState(null);
+      await loadAllData();
+    } catch (err) {
+      showToast('error', err.message || 'Ошибка сохранения статуса');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteTaskStatus = (statusItem) => {
+    setConfirmDialog({
+      title: 'Удалить статус задачи?',
+      message: `Удалить статус «${statusItem.name}» (${statusItem.code})? Задачи с этим статусом могут потребовать переназначения.`,
+      confirmLabel: 'Удалить статус',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          setActionLoading(true);
+          await api.delete(`/task-statuses/${statusItem.id}`);
+          showToast('success', 'Статус задачи удалён');
+          await loadAllData();
+        } catch (err) {
+          showToast('error', err.message || 'Не удалось удалить статус');
+        } finally {
+          setActionLoading(false);
+          setConfirmDialog(null);
+        }
+      },
+    });
+  };
+
+  // ================= USERS CRUD =================
+  const handleSaveUser = async (formData) => {
+    try {
+      setActionLoading(true);
+      if (modalState?.type === 'edit_user') {
+        const payload = {
+          first_name: formData.first_name.trim(),
+          last_name: formData.last_name.trim(),
+          email: formData.email.trim(),
+          role: formData.role,
+        };
+        if (formData.password?.trim()) {
+          payload.password = formData.password.trim();
+        }
+        await api.put(`/admin/users/${formData.id}`, payload);
+        showToast('success', `Данные пользователя «${formData.first_name} ${formData.last_name}» обновлены`);
+      } else {
+        const createPayload = {
+          first_name: formData.first_name.trim(),
+          last_name: formData.last_name.trim(),
+          username: formData.username.trim().toLowerCase(),
+          email: formData.email.trim(),
+          password: formData.password.trim(),
+        };
+        const createdUser = await api.post('/users', createPayload);
+        if (formData.role && formData.role !== 'user' && createdUser?.id) {
+          await api.put(`/admin/users/${createdUser.id}`, { role: formData.role });
+        }
+        showToast('success', `Пользователь «${formData.first_name} ${formData.last_name}» успешно создан`);
+      }
+      setModalState(null);
+      await loadAllData();
+    } catch (err) {
+      showToast('error', err.message || 'Ошибка сохранения пользователя');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteUser = (userItem) => {
+    setConfirmDialog({
+      title: 'Удалить пользователя?',
+      message: `Вы уверены, что хотите удалить «${userItem.first_name} ${userItem.last_name}» (${userItem.email})? Все связанные задачи, награды и участие в соревнованиях будут безвозвратно удалены.`,
+      confirmLabel: 'Удалить аккаунт',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          setActionLoading(true);
+          await api.delete(`/admin/users/${userItem.id}`);
+          showToast('success', 'Пользователь успешно удалён');
+          await loadAllData();
+        } catch (err) {
+          showToast('error', err.message || 'Не удалось удалить пользователя');
+        } finally {
+          setActionLoading(false);
+          setConfirmDialog(null);
+        }
+      },
+    });
+  };
+
+  const handleCopyEmail = (email, id) => {
+    if (!email) return;
+    navigator.clipboard.writeText(email);
+    setCopiedEmailId(id);
+    setTimeout(() => setCopiedEmailId(null), 2000);
+  };
+
+  // Сброс страницы при смене фильтров
+  useEffect(() => {
+    setUserPage(1);
+  }, [userSearchText, userRoleFilter, userSortBy]);
+
+  // Фильтрация и сортировка пользователей
+  const filteredUsers = useMemo(() => {
+    let result = [...allUsers];
+
+    if (userSearchText.trim()) {
+      const q = userSearchText.trim().toLowerCase();
+      result = result.filter((u) => {
+        const full = `${u.first_name || ''} ${u.last_name || ''}`.toLowerCase();
+        const email = (u.email || '').toLowerCase();
+        const username = (u.username || '').toLowerCase();
+        return full.includes(q) || email.includes(q) || username.includes(q);
+      });
     }
 
-    const query = userSearchText.trim().toLowerCase();
-    const fullName = `${userItem.first_name} ${userItem.last_name}`.toLowerCase();
-    const email = (userItem.email || '').toLowerCase();
-    const role = userItem.role === 'admin' ? 'администратор' : 
-                 userItem.role === 'manager' ? 'менеджер' : 'пользователь';
-    
-    return fullName.includes(query) || 
-           email.includes(query) || 
-           role.includes(query);
-  });
+    if (userRoleFilter !== 'all') {
+      result = result.filter((u) => u.role === userRoleFilter);
+    }
+
+    result.sort((a, b) => {
+      if (userSortBy === 'name_asc') {
+        const nameA = `${a.first_name} ${a.last_name}`.toLowerCase();
+        const nameB = `${b.first_name} ${b.last_name}`.toLowerCase();
+        return nameA.localeCompare(nameB, 'ru');
+      }
+      if (userSortBy === 'name_desc') {
+        const nameA = `${a.first_name} ${a.last_name}`.toLowerCase();
+        const nameB = `${b.first_name} ${b.last_name}`.toLowerCase();
+        return nameB.localeCompare(nameA, 'ru');
+      }
+      if (userSortBy === 'id_desc') {
+        return (b.id || 0) - (a.id || 0);
+      }
+      if (userSortBy === 'role') {
+        const order = { admin: 1, manager: 2, user: 3 };
+        return (order[a.role] || 4) - (order[b.role] || 4);
+      }
+      return 0;
+    });
+
+    return result;
+  }, [allUsers, userSearchText, userRoleFilter, userSortBy]);
+
+  // Пагинация пользователей
+  const totalUserPages = Math.ceil(filteredUsers.length / USERS_PER_PAGE) || 1;
+  const paginatedUsers = useMemo(() => {
+    const start = (userPage - 1) * USERS_PER_PAGE;
+    return filteredUsers.slice(start, start + USERS_PER_PAGE);
+  }, [filteredUsers, userPage]);
+
+  // Фильтры справочников
+  const filteredRewardTypes = useMemo(() => {
+    if (!rewardSearch.trim()) return rewardTypes;
+    const q = rewardSearch.trim().toLowerCase();
+    return rewardTypes.filter(
+      (r) => r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q)
+    );
+  }, [rewardTypes, rewardSearch]);
+
+  const filteredTags = useMemo(() => {
+    if (!tagSearch.trim()) return tags;
+    const q = tagSearch.trim().toLowerCase();
+    return tags.filter((t) => t.name.toLowerCase().includes(q));
+  }, [tags, tagSearch]);
+
+  const filteredStatuses = useMemo(() => {
+    if (!statusSearch.trim()) return taskStatuses;
+    const q = statusSearch.trim().toLowerCase();
+    return taskStatuses.filter((s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q));
+  }, [taskStatuses, statusSearch]);
+
+  // Динамический пайплайн этапов задач (с учетом терминального wasted)
+  const pipelineStatuses = useMemo(() => {
+    if (!taskStatuses || taskStatuses.length === 0) {
+      return [
+        { code: 'todo', name: 'К выполнению' },
+        { code: 'in_progress', name: 'В работе' },
+        { code: 'hold done', name: 'Ожидает проверки' },
+        { code: 'done', name: 'Выполнено' },
+      ];
+    }
+    return [...taskStatuses].sort((a, b) => {
+      const stepA = getStatusStyle(a.code).step || 99;
+      const stepB = getStatusStyle(b.code).step || 99;
+      return stepA - stepB;
+    });
+  }, [taskStatuses]);
+
+  // Счётчики по ролям для фильтрации пользователей
+  const roleStats = useMemo(() => {
+    const counts = { admin: 0, manager: 0, user: 0 };
+    allUsers.forEach((u) => {
+      if (counts[u.role] !== undefined) counts[u.role] += 1;
+      else counts.user += 1;
+    });
+    return counts;
+  }, [allUsers]);
 
   if (!isAuthenticated || user?.role !== 'admin') {
     return null;
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 p-4 sm:p-6">
-      <div className="max-w-7xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-3xl sm:text-4xl font-bold text-gray-800 dark:text-gray-100 mb-2">
-            Панель администратора
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400">
-            Управление типами наград, тегами, статусами задач и пользователями
-          </p>
+    <div ref={pageRef} className="min-h-[100dvh] bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-150">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md transition-opacity duration-200"
+        >
+          <div
+            className={`w-2.5 h-2.5 rounded-full ${
+              toast.type === 'success' ? 'bg-emerald-500 ring-4 ring-emerald-500/20' : 'bg-rose-500 ring-4 ring-rose-500/20'
+            }`}
+          />
+          <span className="text-sm font-medium text-slate-800 dark:text-slate-200">{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 ml-2 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none rounded"
+            aria-label="Закрыть уведомление"
+          >
+            <CloseIcon size={16} />
+          </button>
         </div>
+      )}
 
-        {error && (
-          <div className="mb-4 p-4 bg-red-100 dark:bg-red-900/30 border border-red-400 dark:border-red-700 text-red-700 dark:text-red-300 rounded-lg">
-            {error}
+      <div ref={contentRef} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* ================= HEADER SECTION ================= */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-200/80 dark:border-slate-800/80">
+          <div>
+            <h1 className="platform-page-title text-slate-900 dark:text-white">
+              Панель администратора
+            </h1>
           </div>
-        )}
 
-        {success && (
-          <div className="mb-4 p-4 bg-green-100 dark:bg-green-900/30 border border-green-400 dark:border-green-700 text-green-700 dark:text-green-300 rounded-lg">
-            {success}
-          </div>
-        )}
+          <div className="flex items-center gap-2.5 self-start md:self-auto">
+            <button
+              type="button"
+              onClick={loadAllData}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-150 disabled:opacity-50 shadow-sm focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+              title="Обновить данные"
+              aria-label="Обновить системные данные"
+            >
+              <RefreshIcon size={15} className={loading ? 'animate-spin motion-reduce:animate-none' : ''} />
+              <span>Обновить</span>
+            </button>
 
-        {loading && (
-          <div className="mb-4 text-center py-4">
-            <div className="inline-block h-6 w-6 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent"></div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Типы наград */}
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6">
-            <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2">
-            <img src="/award.png" alt="Reward" className="w-6 h-6" /> Типы наград
-            </h2>
-            
-            {/* Форма создания */}
-            <form onSubmit={handleCreateRewardType} className="mb-4 space-y-3">
-              <input
-                type="text"
-                placeholder="Код"
-                value={newRewardType.code}
-                onChange={(e) => setNewRewardType({ ...newRewardType, code: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                required
-              />
-              <input
-                type="text"
-                placeholder="Название"
-                value={newRewardType.name}
-                onChange={(e) => setNewRewardType({ ...newRewardType, name: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                required
-              />
-              <input
-                type="text"
-                placeholder="Описание (опционально)"
-                value={newRewardType.description}
-                onChange={(e) => setNewRewardType({ ...newRewardType, description: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-              />
+            {/* Quick Action Button Depending on Tab */}
+            {activeTab === 'users' && (
               <button
-                type="submit"
-                disabled={loading}
-                className="w-full px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                type="button"
+                onClick={() => setModalState({ type: 'create_user', data: {} })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                aria-label="Создать нового пользователя"
               >
-                Создать
+                <PlusIcon size={16} />
+                <span>Новый пользователь</span>
               </button>
-            </form>
-
-            {/* Список */}
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {rewardTypes.map((rt) => (
-                <div
-                  key={rt.id}
-                  className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/30 rounded-lg"
-                >
-                  {editingRewardType?.id === rt.id ? (
-                    <form onSubmit={handleUpdateRewardType} className="flex-1 space-y-2">
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={editingRewardType.code}
-                          onChange={(e) => setEditingRewardType({ ...editingRewardType, code: e.target.value })}
-                          placeholder="Код"
-                          className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                          required
-                        />
-                        <input
-                          type="text"
-                          value={editingRewardType.name}
-                          onChange={(e) => setEditingRewardType({ ...editingRewardType, name: e.target.value })}
-                          placeholder="Название"
-                          className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                          required
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        value={editingRewardType.description || ''}
-                        onChange={(e) => setEditingRewardType({ ...editingRewardType, description: e.target.value })}
-                        placeholder="Описание"
-                        className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="submit"
-                          className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm"
-                        >
-                          ✓ Сохранить
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingRewardType(null)}
-                          className="px-3 py-1 bg-gray-600 hover:bg-gray-700 text-white rounded text-sm"
-                        >
-                          ✕ Отмена
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="flex-1">
-                        <div className="font-semibold text-gray-800 dark:text-gray-100">
-                          {rt.name} ({rt.code})
-                        </div>
-                        {rt.description && (
-                          <div className="text-sm text-gray-600 dark:text-gray-400">
-                            {rt.description}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => setEditingRewardType(rt)}
-                          className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50"
-                        >
-                          <img src="/edit.png" alt="Edit" className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteRewardType(rt.id)}
-                          className="px-3 py-1 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded text-sm hover:bg-red-200 dark:hover:bg-red-900/50"
-                        >
-                          <img src="/trash.png" alt="Trash" className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Теги */}
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6">
-          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2">
-            <img src="/tag.png" alt="Reward" className="w-6 h-6" /> Теги
-            </h2>
-            
-            {/* Форма создания */}
-            <form onSubmit={handleCreateTag} className="mb-4">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Название тега"
-                  value={newTag.name}
-                  onChange={(e) => setNewTag({ name: e.target.value })}
-                  className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                  required
-                />
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-                >
-                  Создать
-                </button>
-              </div>
-            </form>
-
-            {/* Список */}
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {tags.map((tag) => (
-                <div
-                  key={tag.id}
-                  className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/30 rounded-lg"
-                >
-                  {editingTag?.id === tag.id ? (
-                    <form onSubmit={handleUpdateTag} className="flex-1 flex gap-2">
-                      <input
-                        type="text"
-                        value={editingTag.name}
-                        onChange={(e) => setEditingTag({ ...editingTag, name: e.target.value })}
-                        className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                        required
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm"
-                      >
-                        ✓
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingTag(null)}
-                        className="px-3 py-1 bg-gray-600 hover:bg-gray-700 text-white rounded text-sm"
-                      >
-                        ✕
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="font-semibold text-gray-800 dark:text-gray-100">
-                        {tag.name}
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => setEditingTag(tag)}
-                          className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50"
-                        >
-                          <img src="/edit.png" alt="Edit" className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteTag(tag.id)}
-                          className="px-3 py-1 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded text-sm hover:bg-red-200 dark:hover:bg-red-900/50"
-                        >
-                          <img src="/trash.png" alt="Trash" className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Статусы задач */}
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6">
-          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2">
-            <img src="/status.png" alt="Reward" className="w-6 h-6" /> Статусы задач
-            </h2>
-            
-            {/* Форма создания */}
-            <form onSubmit={handleCreateTaskStatus} className="mb-4 space-y-3">
-              <input
-                type="text"
-                placeholder="Код"
-                value={newTaskStatus.code}
-                onChange={(e) => setNewTaskStatus({ ...newTaskStatus, code: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                required
-              />
-              <input
-                type="text"
-                placeholder="Название"
-                value={newTaskStatus.name}
-                onChange={(e) => setNewTaskStatus({ ...newTaskStatus, name: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                required
-              />
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-              >
-                Создать
-              </button>
-            </form>
-
-            {/* Список */}
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {taskStatuses.map((status) => (
-                <div
-                  key={status.id}
-                  className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/30 rounded-lg"
-                >
-                  {editingTaskStatus?.id === status.id ? (
-                    <form onSubmit={handleUpdateTaskStatus} className="flex-1 flex gap-2">
-                      <input
-                        type="text"
-                        value={editingTaskStatus.code}
-                        onChange={(e) => setEditingTaskStatus({ ...editingTaskStatus, code: e.target.value })}
-                        placeholder="Код"
-                        className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                        required
-                      />
-                      <input
-                        type="text"
-                        value={editingTaskStatus.name}
-                        onChange={(e) => setEditingTaskStatus({ ...editingTaskStatus, name: e.target.value })}
-                        placeholder="Название"
-                        className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                        required
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm"
-                      >
-                        ✓
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingTaskStatus(null)}
-                        className="px-3 py-1 bg-gray-600 hover:bg-gray-700 text-white rounded text-sm"
-                      >
-                        ✕
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <div>
-                        <div className="font-semibold text-gray-800 dark:text-gray-100">
-                          {status.name} ({status.code})
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => setEditingTaskStatus(status)}
-                          className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50"
-                        >
-                          <img src="/edit.png" alt="Edit" className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteTaskStatus(status.id)}
-                          className="px-3 py-1 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded text-sm hover:bg-red-200 dark:hover:bg-red-900/50"
-                        >
-                          <img src="/trash.png" alt="Trash" className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Пользователи */}
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6">
-          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2">
-            <img src="/users.png" alt="Reward" className="w-6 h-6" /> Пользователи
-            </h2>
-
-            {/* Поиск пользователей */}
-            {allUsers.length > 0 && (
-              <div className="mb-4">
-                <input
-                  type="text"
-                  placeholder="Поиск по имени, email, роли..."
-                  value={userSearchText}
-                  onChange={(e) => setUserSearchText(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                {userSearchText && (
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    Найдено: {filteredUsers.length} из {allUsers.length}
-                  </p>
-                )}
-              </div>
             )}
 
-            {/* Список */}
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {filteredUsers.length === 0 ? (
-                <div className="text-center py-8 text-gray-500 dark:text-gray-400">
-                  {userSearchText ? 'Пользователи не найдены' : 'Нет пользователей'}
-                </div>
-              ) : (
-                filteredUsers.map((userItem) => (
-                <div
-                  key={userItem.id}
-                  className="p-3 bg-gray-50 dark:bg-gray-700/30 rounded-lg"
-                >
-                  {editingUser?.id === userItem.id ? (
-                    <form onSubmit={handleUpdateUser} className="space-y-3">
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={editingUser.first_name}
-                          onChange={(e) => setEditingUser({ ...editingUser, first_name: e.target.value })}
-                          placeholder="Имя"
-                          className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                          required
-                        />
-                        <input
-                          type="text"
-                          value={editingUser.last_name}
-                          onChange={(e) => setEditingUser({ ...editingUser, last_name: e.target.value })}
-                          placeholder="Фамилия"
-                          className="flex-1 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                          required
-                        />
-                      </div>
-                      <input
-                        type="email"
-                        value={editingUser.email}
-                        onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })}
-                        placeholder="Email"
-                        className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                        required
-                      />
-                      <input
-                        type="password"
-                        value={editingUserPassword}
-                        onChange={(e) => setEditingUserPassword(e.target.value)}
-                        placeholder="Новый пароль (оставьте пустым, чтобы не менять)"
-                        className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                      />
-                      <select
-                        value={editingUser.role || 'user'}
-                        onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
-                        className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm"
-                      >
-                        <option value="user">Пользователь</option>
-                        <option value="manager">Менеджер</option>
-                        <option value="admin">Администратор</option>
-                      </select>
-                      <div className="flex gap-2">
-                        <button
-                          type="submit"
-                          className="flex-1 px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm"
-                        >
-                          ✓ Сохранить
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingUser(null);
-                            setEditingUserPassword('');
-                          }}
-                          className="px-3 py-1 bg-gray-600 hover:bg-gray-700 text-white rounded text-sm"
-                        >
-                          ✕ Отмена
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold text-gray-800 dark:text-gray-100">
-                            {userItem.first_name} {userItem.last_name}
-                          </div>
-                          <div className="text-sm text-gray-600 dark:text-gray-400">
-                            {userItem.email}
-                          </div>
-                          {userItem.role !== 'admin' && userItem.role !== 'manager' && (
-                            <div className="text-sm text-gray-600 dark:text-gray-400">
-                              {userItem.total_points} баллов
-                            </div>
-                          )}
-                          <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                            Роль: <span className="font-semibold">
-                              {userItem.role === 'admin' ? 'Администратор' : 
-                               userItem.role === 'manager' ? 'Менеджер' : 
-                               'Пользователь'}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => {
-                              setEditingUser(userItem);
-                              setEditingUserPassword('');
-                            }}
-                            className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded text-sm hover:bg-blue-200 dark:hover:bg-blue-900/50"
-                          >
-                            <img src="/edit.png" alt="Edit" className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteUser(userItem.id)}
-                            className="px-3 py-1 bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded text-sm hover:bg-red-200 dark:hover:bg-red-900/50"
-                          >
-                            <img src="/trash.png" alt="Trash" className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </>
+            {activeTab === 'rewards' && (
+              <button
+                type="button"
+                onClick={() => setModalState({ type: 'create_reward', data: {} })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                aria-label="Создать тип награды"
+              >
+                <PlusIcon size={16} />
+                <span>Создать награду</span>
+              </button>
+            )}
+
+            {activeTab === 'tags' && (
+              <button
+                type="button"
+                onClick={() => setModalState({ type: 'create_tag', data: {} })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                aria-label="Создать новый тег"
+              >
+                <PlusIcon size={16} />
+                <span>Создать тег</span>
+              </button>
+            )}
+
+            {activeTab === 'statuses' && (
+              <button
+                type="button"
+                onClick={() => setModalState({ type: 'create_status', data: {} })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                aria-label="Создать статус задачи"
+              >
+                <PlusIcon size={16} />
+                <span>Новый статус</span>
+              </button>
+            )}
+          </div>
+        </div>
+        {/* ================= WORKSPACE TABS ================= */}
+        <div
+          role="tablist"
+          aria-label="Разделы панели администратора"
+          className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-900/90 rounded-xl border border-slate-200 dark:border-slate-800 w-full sm:w-max my-6 overflow-x-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'users'}
+            onClick={() => setActiveTab('users')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
+              activeTab === 'users'
+                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <UsersIcon size={16} />
+            <span>Пользователи</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                activeTab === 'users'
+                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {allUsers.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'rewards'}
+            onClick={() => setActiveTab('rewards')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
+              activeTab === 'rewards'
+                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <TrophyIcon size={16} />
+            <span>Типы наград</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                activeTab === 'rewards'
+                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {rewardTypes.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'tags'}
+            onClick={() => setActiveTab('tags')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
+              activeTab === 'tags'
+                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <TagIcon size={16} />
+            <span>Теги компетенций</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                activeTab === 'tags'
+                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {tags.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'statuses'}
+            onClick={() => setActiveTab('statuses')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
+              activeTab === 'statuses'
+                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <WorkflowIcon size={16} />
+            <span>Статусы задач</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                activeTab === 'statuses'
+                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {taskStatuses.length}
+            </span>
+          </button>
+        </div>
+
+        {/* ================= TAB 1: ПОЛЬЗОВАТЕЛИ (USER MANAGEMENT) ================= */}
+        {activeTab === 'users' && (
+          <div className="space-y-4">
+            {/* Toolbar: Search, Role Filter, Sorter */}
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <div className="relative flex-1">
+                  <SearchIcon
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    id="user-search-input"
+                    placeholder="Поиск по имени, фамилии, email или @логину..."
+                    value={userSearchText}
+                    onChange={(e) => setUserSearchText(e.target.value)}
+                    className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
+                    aria-label="Поиск пользователей по имени, фамилии, email или логину"
+                  />
+                  {userSearchText && (
+                    <button
+                      type="button"
+                      onClick={() => setUserSearchText('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      aria-label="Очистить поисковый запрос пользователей"
+                    >
+                      <CloseIcon size={14} />
+                    </button>
                   )}
                 </div>
-                ))
+
+                <div className="flex items-center gap-2">
+                  <FilterIcon size={15} className="text-slate-400 hidden sm:block" />
+                  <label htmlFor="user-role-filter" className="sr-only">Фильтр по ролям</label>
+                  <select
+                    id="user-role-filter"
+                    value={userRoleFilter}
+                    onChange={(e) => setUserRoleFilter(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+                  >
+                    <option value="all">Все роли ({allUsers.length})</option>
+                    <option value="admin">Администраторы ({roleStats.admin})</option>
+                    <option value="manager">Менеджеры ({roleStats.manager})</option>
+                    <option value="user">Сотрудники ({roleStats.user})</option>
+                  </select>
+
+                  <label htmlFor="user-sort-by" className="sr-only">Сортировка пользователей</label>
+                  <select
+                    id="user-sort-by"
+                    value={userSortBy}
+                    onChange={(e) => setUserSortBy(e.target.value)}
+                    className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+                  >
+                    <option value="name_asc">Имя (А → Я)</option>
+                    <option value="name_desc">Имя (Я → А)</option>
+                    <option value="role">По роли</option>
+                    <option value="id_desc">Сначала новые</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between sm:justify-end gap-2">
+                <span>
+                  Найдено: <strong className="text-slate-800 dark:text-slate-200">{filteredUsers.length}</strong> из {allUsers.length}
+                </span>
+              </div>
+            </div>
+
+            {/* Users Data Table */}
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
+              {filteredUsers.length === 0 ? (
+                <div className="text-center py-16 px-4">
+                  <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                    <UsersIcon size={24} />
+                  </div>
+                  <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    Пользователи не найдены
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
+                    {userSearchText || userRoleFilter !== 'all'
+                      ? 'Попробуйте сбросить параметры поиска или фильтр по ролям.'
+                      : 'В системе пока нет зарегистрированных пользователей.'}
+                  </p>
+                  {(userSearchText || userRoleFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserSearchText('');
+                        setUserRoleFilter('all');
+                      }}
+                      className="mt-4 px-3 py-1.5 text-xs rounded-lg font-medium text-[#f04a2d] dark:text-[#ff785f] hover:bg-[#f04a2d]/10 border border-[#f04a2d]/30 transition-colors duration-150"
+                    >
+                      Сбросить фильтры
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
+                          <th className="py-3 px-4 font-semibold">Пользователь</th>
+                          <th className="py-3 px-4 font-semibold">Email</th>
+                          <th className="py-3 px-4 font-semibold">Роль в системе</th>
+                          <th className="py-3 px-4 font-semibold">Moodle ID</th>
+                          <th className="py-3 px-4 font-semibold text-right">Действия</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                        {paginatedUsers.map((u) => {
+                          const roleConf = ROLE_CONFIG[u.role] || ROLE_CONFIG.user;
+                          const initials =
+                            [u.first_name, u.last_name]
+                              .filter(Boolean)
+                              .map((p) => p[0])
+                              .join('')
+                              .slice(0, 2)
+                              .toUpperCase() || 'U';
+
+                          return (
+                            <tr
+                              key={u.id}
+                              className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
+                            >
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-3">
+                                  <div
+                                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 shadow-sm ${roleConf.avatarBg}`}
+                                  >
+                                    {initials}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-slate-900 dark:text-white truncate">
+                                      {u.first_name} {u.last_name}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                                      @{u.username || `user_${u.id}`}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                  <span className="truncate max-w-[200px]">{u.email}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyEmail(u.email, u.id)}
+                                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors duration-150 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                                    title="Копировать email"
+                                    aria-label={`Копировать email ${u.email}`}
+                                  >
+                                    {copiedEmailId === u.id ? (
+                                      <CheckIcon size={13} className="text-emerald-500" />
+                                    ) : (
+                                      <CopyIcon size={13} />
+                                    )}
+                                  </button>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${roleConf.badgeClass}`}
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                  {roleConf.label}
+                                </span>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                {u.moodle_id ? (
+                                  <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                    #{u.moodle_id}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500 dark:text-slate-400 text-[11px] italic">
+                                    Не привязан
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-4 text-right">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setModalState({ type: 'edit_user', data: u })}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                                    title="Редактировать пользователя"
+                                    aria-label={`Редактировать пользователя ${u.first_name} ${u.last_name}`}
+                                  >
+                                    <EditIcon size={15} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteUser(u)}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                                    title="Удалить пользователя"
+                                    aria-label={`Удалить пользователя ${u.first_name} ${u.last_name}`}
+                                  >
+                                    <TrashIcon size={15} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Табличная пагинация */}
+                  {filteredUsers.length > USERS_PER_PAGE && (
+                    <div className="px-4 py-3 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                      <div>
+                        Показано{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {(userPage - 1) * USERS_PER_PAGE + 1}–
+                          {Math.min(userPage * USERS_PER_PAGE, filteredUsers.length)}
+                        </strong>{' '}
+                        из <strong className="text-slate-800 dark:text-slate-200">{filteredUsers.length}</strong> пользователей
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                          disabled={userPage <= 1}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                          aria-label="Предыдущая страница пользователей"
+                        >
+                          <ChevronIcon direction="left" size={14} />
+                          <span>Назад</span>
+                        </button>
+                        <span className="px-2 font-medium text-slate-700 dark:text-slate-300">
+                          Стр. {userPage} из {totalUserPages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setUserPage((p) => Math.min(totalUserPages, p + 1))}
+                          disabled={userPage >= totalUserPages}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                          aria-label="Следующая страница пользователей"
+                        >
+                          <span>Вперед</span>
+                          <ChevronIcon direction="right" size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
+        )}
+
+        {/* ================= TAB 2: ТИПЫ НАГРАД (REWARD TYPES) ================= */}
+        {activeTab === 'rewards' && (
+          <div className="space-y-4">
+            {/* Toolbar */}
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <SearchIcon
+                  size={16}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  id="reward-search-input"
+                  placeholder="Поиск наград по названию, коду или описанию..."
+                  value={rewardSearch}
+                  onChange={(e) => setRewardSearch(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
+                  aria-label="Поиск типов наград по названию, коду или описанию"
+                />
+                {rewardSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setRewardSearch('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    aria-label="Очистить поиск наград"
+                  >
+                    <CloseIcon size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Всего типов: <strong className="text-slate-800 dark:text-slate-200">{filteredRewardTypes.length}</strong>
+              </div>
+            </div>
+
+            {/* Reward Cards Grid */}
+            {filteredRewardTypes.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center">
+                <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-500 flex items-center justify-center mx-auto mb-3">
+                  <TrophyIcon size={24} />
+                </div>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Типы наград не найдены
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
+                  Создайте первый тип награды для геймификации достижений сотрудников.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setModalState({ type: 'create_reward', data: {} })}
+                  className="mt-4 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] text-white transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                >
+                  + Создать тип награды
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredRewardTypes.map((rt) => (
+                  <div
+                    key={rt.id}
+                    className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-colors duration-150 flex flex-col justify-between group"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-500 border border-amber-200/70 dark:border-amber-800/40 flex items-center justify-center shrink-0">
+                            <TrophyIcon size={18} />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                              {rt.name}
+                            </h3>
+                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                              {rt.code}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity duration-150">
+                          <button
+                            type="button"
+                            onClick={() => setModalState({ type: 'edit_reward', data: rt })}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                            title="Редактировать"
+                            aria-label={`Редактировать тип награды ${rt.name}`}
+                          >
+                            <EditIcon size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRewardType(rt)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                            title="Удалить"
+                            aria-label={`Удалить тип награды ${rt.name}`}
+                          >
+                            <TrashIcon size={14} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 text-xs text-slate-600 dark:text-slate-400 line-clamp-3 min-h-[36px]">
+                        {rt.description || (
+                          <span className="text-slate-500 dark:text-slate-400 italic">
+                            Описание не указано
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>ID: <code className="font-mono text-slate-700 dark:text-slate-300">#{rt.id}</code></span>
+                      <span className="font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                        {rt.code}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= TAB 3: ТЕГИ (TAGS & SKILLS) ================= */}
+        {activeTab === 'tags' && (
+          <div className="space-y-4">
+            {/* Search & Filter Bar */}
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <SearchIcon
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  id="tag-filter-input"
+                  placeholder="Поиск по тегам компетенций..."
+                  value={tagSearch}
+                  onChange={(e) => setTagSearch(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
+                  aria-label="Поиск тегов компетенций"
+                />
+                {tagSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setTagSearch('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    aria-label="Очистить поиск тегов"
+                  >
+                    <CloseIcon size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Всего тегов: <strong className="text-slate-800 dark:text-slate-200">{filteredTags.length}</strong>
+              </div>
+            </div>
+
+            {/* Tags Cloud / Grid */}
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-6 shadow-sm">
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <TagIcon size={18} className="text-cyan-600 dark:text-cyan-400" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Справочник тегов задач и компетенций
+                  </h3>
+                </div>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Всего: {filteredTags.length}
+                </span>
+              </div>
+
+              {filteredTags.length === 0 ? (
+                <div className="text-center py-12">
+                  <TagIcon size={28} className="text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Теги не найдены.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2.5">
+                  {filteredTags.map((tag) => {
+                    const isInlineEditing = inlineEditingTag?.id === tag.id;
+
+                    if (isInlineEditing) {
+                      return (
+                        <div
+                          key={tag.id}
+                          className="inline-flex items-center gap-1.5 p-1 rounded-lg border border-[#f04a2d] bg-[#f04a2d]/5 dark:bg-[#f04a2d]/10"
+                        >
+                          <input
+                            type="text"
+                            value={inlineEditingTag.name}
+                            onChange={(e) =>
+                              setInlineEditingTag({ ...inlineEditingTag, name: e.target.value })
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleUpdateTagInline(tag.id, inlineEditingTag.name);
+                              if (e.key === 'Escape') setInlineEditingTag(null);
+                            }}
+                            autoFocus
+                            className="px-2 py-1 text-xs rounded bg-white dark:bg-slate-800 border border-[#f04a2d]/40 text-slate-900 dark:text-white focus:outline-none w-32"
+                            aria-label={`Редактирование тега ${tag.name}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateTagInline(tag.id, inlineEditingTag.name)}
+                            className="p-1 rounded text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-950 focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:outline-none"
+                            title="Сохранить"
+                            aria-label={`Сохранить тег ${tag.name}`}
+                          >
+                            <CheckIcon size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInlineEditingTag(null)}
+                            className="p-1 rounded text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+                            title="Отмена"
+                            aria-label="Отменить редактирование тега"
+                          >
+                            <CloseIcon size={14} />
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={tag.id}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 text-xs font-medium hover:border-cyan-400 dark:hover:border-cyan-600 transition-colors duration-150 group"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0" />
+                        <span>{tag.name}</span>
+
+                        <div className="flex items-center gap-1 ml-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                          <button
+                            type="button"
+                            onClick={() => setInlineEditingTag({ id: tag.id, name: tag.name })}
+                            className="text-slate-400 hover:text-[#f04a2d] dark:hover:text-[#ff785f] p-0.5 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                            title="Переименовать"
+                            aria-label={`Переименовать тег ${tag.name}`}
+                          >
+                            <EditIcon size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTag(tag)}
+                            className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-0.5 rounded focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                            title="Удалить"
+                            aria-label={`Удалить тег ${tag.name}`}
+                          >
+                            <TrashIcon size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 4: СТАТУСЫ ЗАДАЧ ================= */}
+        {activeTab === 'statuses' && (
+          <div className="space-y-6">
+            {/* Visual Workflow Journey Bar */}
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-5 shadow-sm">
+              <div className="mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <WorkflowIcon size={18} className="text-[#f04a2d] dark:text-[#ff785f]" />
+                  Жизненный цикл задачи
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Порядок переходов задачи от создания до закрытия
+                </p>
+              </div>
+
+              {/* Dynamic Pipeline Steps Flow */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2">
+                {pipelineStatuses.map((step, idx) => {
+                  const style = getStatusStyle(step.code);
+
+                  return (
+                    <div
+                      key={step.id || step.code}
+                      className={`p-3.5 rounded-xl border relative ${style.bg} ${style.border} transition-colors duration-150`}
+                    >
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                          {style.step ? `Этап ${style.step}` : `Шаг ${idx + 1}`}
+                        </span>
+                        <span className={`w-2 h-2 rounded-full ${style.dot}`} />
+                      </div>
+                      <div className="font-semibold text-xs text-slate-900 dark:text-white">
+                        {step.name}
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">
+                        {style.desc}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Statuses Table */}
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
+              <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <SearchIcon
+                    size={15}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    id="status-search-input"
+                    placeholder="Поиск по статусам..."
+                    value={statusSearch}
+                    onChange={(e) => setStatusSearch(e.target.value)}
+                    className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 transition-colors duration-150"
+                    aria-label="Поиск статусов задач"
+                  />
+                  {statusSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusSearch('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      aria-label="Очистить поиск статусов"
+                    >
+                      <CloseIcon size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Всего статусов: <strong className="text-slate-800 dark:text-slate-200">{filteredStatuses.length}</strong>
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
+                      <th className="py-3 px-4 font-semibold">Статус</th>
+                      <th className="py-3 px-4 font-semibold">Код</th>
+                      <th className="py-3 px-4 font-semibold">Описание</th>
+                      <th className="py-3 px-4 font-semibold text-right">Действия</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                    {filteredStatuses.map((st) => {
+                      const style = getStatusStyle(st.code);
+
+                      return (
+                        <tr
+                          key={st.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
+                        >
+                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${style.bg} ${style.border} ${style.text}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                              {st.name}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                              {st.code}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400 max-w-md">
+                            {style.desc}
+                          </td>
+
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setModalState({ type: 'edit_status', data: st })}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                                title="Редактировать статус"
+                                aria-label={`Редактировать статус ${st.name}`}
+                              >
+                                <EditIcon size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTaskStatus(st)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                                title="Удалить статус"
+                                aria-label={`Удалить статус ${st.name}`}
+                              >
+                                <TrashIcon size={15} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ================= MODAL: USER FORM (CREATE / EDIT) ================= */}
+      {modalState && (modalState.type === 'create_user' || modalState.type === 'edit_user') && (
+        <UserModal
+          isOpen={true}
+          isEdit={modalState.type === 'edit_user'}
+          initialData={modalState.data || {}}
+          loading={actionLoading}
+          onClose={() => setModalState(null)}
+          onSave={handleSaveUser}
+        />
+      )}
+
+      {/* ================= MODAL: REWARD TYPE FORM (CREATE / EDIT) ================= */}
+      {modalState && (modalState.type === 'create_reward' || modalState.type === 'edit_reward') && (
+        <RewardTypeModal
+          isOpen={true}
+          isEdit={modalState.type === 'edit_reward'}
+          initialData={modalState.data || {}}
+          loading={actionLoading}
+          onClose={() => setModalState(null)}
+          onSave={handleSaveRewardType}
+        />
+      )}
+
+      {/* ================= MODAL: TASK STATUS FORM (CREATE / EDIT) ================= */}
+      {modalState && (modalState.type === 'create_status' || modalState.type === 'edit_status') && (
+        <TaskStatusModal
+          isOpen={true}
+          isEdit={modalState.type === 'edit_status'}
+          initialData={modalState.data || {}}
+          loading={actionLoading}
+          onClose={() => setModalState(null)}
+          onSave={handleSaveTaskStatus}
+        />
+      )}
+
+      {/* ================= MODAL: TAG FORM (CREATE) ================= */}
+      {modalState?.type === 'create_tag' && (
+        <TagModal
+          isOpen={true}
+          loading={actionLoading}
+          onClose={() => setModalState(null)}
+          onSave={async (name) => {
+            try {
+              setActionLoading(true);
+              await api.post('/tags', { name });
+              showToast('success', `Тег «${name}» успешно создан`);
+              setModalState(null);
+              await loadAllData();
+            } catch (err) {
+              showToast('error', err.message || 'Не удалось создать тег');
+            } finally {
+              setActionLoading(false);
+            }
+          }}
+        />
+      )}
+
+      {/* ================= MODAL: DESTRUCTIVE CONFIRMATION DIALOG ================= */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-200"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !actionLoading) setConfirmDialog(null);
+          }}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-dialog-title"
+          aria-describedby="confirm-dialog-desc"
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 scale-100 transition-colors duration-150">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 border border-rose-200 dark:border-rose-900/50">
+                <AlertTriangleIcon size={20} />
+              </div>
+              <div className="flex-1">
+                <h3 id="confirm-dialog-title" className="text-base font-bold text-slate-900 dark:text-white">
+                  {confirmDialog.title}
+                </h3>
+                <p id="confirm-dialog-desc" className="text-xs text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
+                  {confirmDialog.message}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={confirmDialog.onConfirm}
+                disabled={actionLoading}
+                className="px-4 py-2 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+              >
+                {actionLoading ? 'Удаление...' : confirmDialog.confirmLabel || 'Подтвердить'}
+              </button>
+            </div>
+          </div>
         </div>
+      )}
+    </div>
+  );
+};
+
+// ================= DIALOG SUBCOMPONENTS =================
+
+// 1. Модальное окно пользователя
+const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave }) => {
+  const [firstName, setFirstName] = useState(initialData.first_name || '');
+  const [lastName, setLastName] = useState(initialData.last_name || '');
+  const [username, setUsername] = useState(initialData.username || '');
+  const [email, setEmail] = useState(initialData.email || '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [role, setRole] = useState(initialData.role || 'user');
+
+  useModalA11y(isOpen, onClose);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave({
+      id: initialData.id,
+      first_name: firstName,
+      last_name: lastName,
+      username,
+      email,
+      password,
+      role,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="user-modal-title"
+    >
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#f04a2d]/10 dark:bg-[#f04a2d]/20 text-[#f04a2d] dark:text-[#ff785f] flex items-center justify-center">
+              <UsersIcon size={18} />
+            </div>
+            <h3 id="user-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
+              {isEdit ? 'Редактирование пользователя' : 'Новый пользователь'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            aria-label="Закрыть окно пользователя"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="user-modal-firstname" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Имя *
+              </label>
+              <input
+                type="text"
+                id="user-modal-firstname"
+                name="firstName"
+                autoComplete="given-name"
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                placeholder="Иван"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+              />
+            </div>
+            <div>
+              <label htmlFor="user-modal-lastname" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Фамилия *
+              </label>
+              <input
+                type="text"
+                id="user-modal-lastname"
+                name="lastName"
+                autoComplete="family-name"
+                required
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                placeholder="Иванов"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+              />
+            </div>
+          </div>
+
+          {!isEdit && (
+            <div>
+              <label htmlFor="user-modal-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Логин (Username) *
+              </label>
+              <input
+                type="text"
+                id="user-modal-username"
+                name="username"
+                autoComplete="username"
+                spellCheck={false}
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="ivanov"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+              />
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                Только строчные латинские буквы, цифры и символы _ - . @
+              </p>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="user-modal-email" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Email *
+            </label>
+            <input
+              type="email"
+              id="user-modal-email"
+              name="email"
+              autoComplete="email"
+              spellCheck={false}
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="user@enterprise.com"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="user-modal-password" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {isEdit ? 'Новый пароль (оставьте пустым, чтобы не менять)' : 'Пароль *'}
+            </label>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                id="user-modal-password"
+                name="password"
+                autoComplete={isEdit ? 'new-password' : 'current-password'}
+                spellCheck={false}
+                required={!isEdit}
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={isEdit ? 'Оставьте пустым для сохранения' : 'Минимум 6 символов'}
+                className="w-full pl-3 pr-14 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 px-1.5 py-0.5 rounded"
+                aria-label={showPassword ? 'Скрыть символы пароля' : 'Показать символы пароля'}
+              >
+                {showPassword ? 'Скрыть' : 'Показать'}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="user-modal-role" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Системная роль *
+            </label>
+            <select
+              id="user-modal-role"
+              name="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            >
+              <option value="user">Сотрудник (User): выполнение задач, участие в соревнованиях</option>
+              <option value="manager">Менеджер (Manager): создание соревнований, подтверждение задач</option>
+              <option value="admin">Администратор (Admin): полный доступ к системе и справочникам</option>
+            </select>
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            >
+              {loading ? 'Сохранение...' : isEdit ? 'Сохранить изменения' : 'Создать пользователя'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// 2. Модальное окно типа награды
+const RewardTypeModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave }) => {
+  const [code, setCode] = useState(initialData.code || '');
+  const [name, setName] = useState(initialData.name || '');
+  const [description, setDescription] = useState(initialData.description || '');
+
+  useModalA11y(isOpen, onClose);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave({
+      id: initialData.id,
+      code,
+      name,
+      description,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reward-modal-title"
+    >
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-500 flex items-center justify-center">
+              <TrophyIcon size={18} />
+            </div>
+            <h3 id="reward-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
+              {isEdit ? 'Редактировать тип награды' : 'Новый тип награды'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            aria-label="Закрыть окно типа награды"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          <div>
+            <label htmlFor="reward-modal-code" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Системный код (Code / ID) *
+            </label>
+            <input
+              type="text"
+              id="reward-modal-code"
+              name="code"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="e.g. bonus1, kpi_achieved"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="reward-modal-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Название награды *
+            </label>
+            <input
+              type="text"
+              id="reward-modal-name"
+              name="name"
+              autoComplete="off"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Бонус за перевыполнение KPI"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="reward-modal-description" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Описание (опционально)
+            </label>
+            <textarea
+              id="reward-modal-description"
+              name="description"
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Подробное описание критериев получения награды..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            >
+              {loading ? 'Сохранение...' : isEdit ? 'Сохранить изменения' : 'Создать'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// 3. Модальное окно статуса задачи
+const TaskStatusModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave }) => {
+  const [code, setCode] = useState(initialData.code || '');
+  const [name, setName] = useState(initialData.name || '');
+
+  useModalA11y(isOpen, onClose);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave({
+      id: initialData.id,
+      code,
+      name,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="status-modal-title"
+    >
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <WorkflowIcon size={18} />
+            </div>
+            <h3 id="status-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
+              {isEdit ? 'Редактировать статус задачи' : 'Новый статус задачи'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            aria-label="Закрыть окно статуса"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          <div>
+            <label htmlFor="status-modal-code" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Код статуса *
+            </label>
+            <input
+              type="text"
+              id="status-modal-code"
+              name="code"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="например, in_progress, review, done"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="status-modal-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Отображаемое название *
+            </label>
+            <input
+              type="text"
+              id="status-modal-name"
+              name="name"
+              autoComplete="off"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="В работе"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            >
+              {loading ? 'Сохранение...' : isEdit ? 'Сохранить изменения' : 'Создать'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// 4. Модальное окно тега
+const TagModal = ({ isOpen, loading, onClose, onSave }) => {
+  const [name, setName] = useState('');
+
+  useModalA11y(isOpen, onClose);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onSave(name.trim());
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tag-modal-title"
+    >
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-cyan-50 dark:bg-cyan-950/50 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+              <TagIcon size={18} />
+            </div>
+            <h3 id="tag-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
+              Создать тег компетенции
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            aria-label="Закрыть окно создания тега"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          <div>
+            <label htmlFor="tag-modal-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Название тега *
+            </label>
+            <input
+              type="text"
+              id="tag-modal-name"
+              name="name"
+              autoComplete="off"
+              required
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. SoftSkills, Leadership, Frontend"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={loading || !name.trim()}
+              className="px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            >
+              {loading ? 'Создание...' : 'Создать тег'}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
 };
 
 export default AdminPage;
-
-

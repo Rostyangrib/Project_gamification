@@ -23,6 +23,10 @@ def unique_email():
     return f"test_{uuid.uuid4()}@example.com"
 
 
+def unique_username():
+    return "t" + uuid.uuid4().hex
+
+
 # Auth: /register, /login
 def test_register_new_user(client):
     """
@@ -30,15 +34,18 @@ def test_register_new_user(client):
     Проверяет что новый пользователь может зарегистрироваться через POST /register и получает роль "user".
     """
     email = unique_email()
+    uname = unique_username()
     response = client.post("/register", json={
         "first_name": "Test",
         "last_name": "User",
+        "username": uname,
         "email": email,
         "password": "password123"
     })
     assert response.status_code == 201
     data = response.json()
     assert data["email"] == email
+    assert data["username"] == uname
     assert data["role"] == "user"
 
 
@@ -48,8 +55,40 @@ def test_register_duplicate_email(client):
     Проверяет что попытка зарегистрироваться с уже существующим email возвращает 400 Bad Request.
     """
     email = unique_email()
-    client.post("/register", json={"email": email, "first_name": "A", "last_name": "B", "password": "123456"})
-    response = client.post("/register", json={"email": email, "first_name": "C", "last_name": "D", "password": "123456"})
+    client.post("/register", json={
+        "email": email,
+        "username": unique_username(),
+        "first_name": "A",
+        "last_name": "B",
+        "password": "123456"
+    })
+    response = client.post("/register", json={
+        "email": email,
+        "username": unique_username(),
+        "first_name": "C",
+        "last_name": "D",
+        "password": "123456"
+    })
+    assert response.status_code == 400
+
+
+def test_register_duplicate_username(client):
+    """Два разных email, одно и то же имя пользователя — отклоняется."""
+    name = unique_username()
+    client.post("/register", json={
+        "first_name": "A",
+        "last_name": "B",
+        "username": name,
+        "email": unique_email(),
+        "password": "123456"
+    })
+    response = client.post("/register", json={
+        "first_name": "C",
+        "last_name": "D",
+        "username": name,
+        "email": unique_email(),
+        "password": "123456"
+    })
     assert response.status_code == 400
 
 
@@ -60,7 +99,13 @@ def test_login_success(client):
     """
     email = unique_email()
     password = "pass123"
-    client.post("/register", json={"email": email, "first_name": "Test", "last_name": "User", "password": password})
+    client.post("/register", json={
+        "email": email,
+        "username": unique_username(),
+        "first_name": "Test",
+        "last_name": "User",
+        "password": password
+    })
     response = client.post("/login", json={"email": email, "password": password})
     assert response.status_code == 200
 
@@ -71,7 +116,13 @@ def test_login_wrong_password(client):
     Проверяет что попытка входа с неправильным паролем возвращает 401 Unauthorized.
     """
     email = unique_email()
-    client.post("/register", json={"email": email, "first_name": "Bad", "last_name": "Login", "password": "correct"})
+    client.post("/register", json={
+        "email": email,
+        "username": unique_username(),
+        "first_name": "Bad",
+        "last_name": "Login",
+        "password": "correct"
+    })
     response = client.post("/login", json={"email": email, "password": "wrong"})
     assert response.status_code == 401
 
@@ -82,7 +133,13 @@ def registered_user(client):
     email = unique_email()
     password = "userpass"
     res = client.post("/register",
-                      json={"email": email, "first_name": "User", "last_name": "Test", "password": password})
+                      json={
+                          "email": email,
+                          "username": unique_username(),
+                          "first_name": "User",
+                          "last_name": "Test",
+                          "password": password
+                      })
     user = res.json()
     login_res = client.post("/login", json={"email": email, "password": password})
     token = login_res.json()["access_token"]
@@ -94,7 +151,13 @@ def registered_admin(client):
     email = unique_email()
     password = "adminpass"
     # Создаём через /register
-    res = client.post("/register", json={"email": email, "first_name": "Admin", "last_name": "Test", "password": password})
+    res = client.post("/register", json={
+        "email": email,
+        "username": unique_username(),
+        "first_name": "Admin",
+        "last_name": "Test",
+        "password": password
+    })
     user = res.json()
     # Меняем роль на admin
     from db import engine
@@ -111,7 +174,13 @@ def registered_manager(client):
     email = unique_email()
     password = "managerpass"
     res = client.post("/register",
-                      json={"email": email, "first_name": "Manager", "last_name": "Test", "password": password})
+                      json={
+                          "email": email,
+                          "username": unique_username(),
+                          "first_name": "Manager",
+                          "last_name": "Test",
+                          "password": password
+                      })
     user = res.json()
     from db import engine
     with engine.connect() as conn:

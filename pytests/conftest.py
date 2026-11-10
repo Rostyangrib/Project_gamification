@@ -7,6 +7,7 @@ from datetime import datetime
 import platform
 
 os.environ["TESTING"] = "true"
+os.environ["TASK_CREATION_MODE"] = "ai"
 
 from database import Base
 from db import engine
@@ -144,6 +145,7 @@ def pytest_runtest_makereport(item, call):
 
 @pytest.fixture(scope="function")
 def client():
+    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
 
     with TestClient(app) as c:

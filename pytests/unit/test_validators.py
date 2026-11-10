@@ -11,6 +11,7 @@ def test_invalid_email():
         UserCreate(
             first_name="Test",
             last_name="User",
+            username="validuser",
             email="invalid-email",
             password="123456"
         )
@@ -24,8 +25,31 @@ def test_short_password():
         UserCreate(
             first_name="Test",
             last_name="User",
+            username="validuser",
             email="test@example.com",
             password="12"
+        )
+
+
+def test_invalid_username_uppercase():
+    with pytest.raises(ValidationError):
+        UserCreate(
+            first_name="Test",
+            last_name="User",
+            username="BadUser",
+            email="test@example.com",
+            password="123456"
+        )
+
+
+def test_invalid_username_chars():
+    with pytest.raises(ValidationError):
+        UserCreate(
+            first_name="Test",
+            last_name="User",
+            username="юзер",
+            email="test@example.com",
+            password="123456"
         )
 
 def test_expired_token_forbidden(client):

@@ -1,0 +1,13 @@
+apiVersion: 1
+datasources:
+  - name: Infinity-Gamification
+    uid: infinity-gamification
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    isDefault: false
+    editable: true
+    jsonData:
+      tlsSkipVerify: false
+      allowedHosts:
+        - http://web:8000
+        - http://127.0.0.1:8000

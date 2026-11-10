@@ -1,34 +1,77 @@
+import re
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, ConfigDict, Field
+from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
 from typing import Optional, List
+
+_SITE_USERNAME_RE = re.compile(r"^[a-z0-9_.@-]+$")
+
 
 class UserCreate(BaseModel):
     first_name: str
     last_name: str
+    username: str = Field(..., min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=6, max_length=72)
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Имя пользователя обязательно")
+        if not _SITE_USERNAME_RE.fullmatch(s):
+            raise ValueError(
+                "Имя пользователя: только строчные латинские буквы, цифры и символы _ - . @"
+            )
+        return s
 
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     first_name: str
     last_name: str
+    username: str
     email: str
-    total_points: int
     role: Optional[str] = None
-    cur_comp: Optional[int] = None
+    current_competition_id: Optional[int] = None
+    moodle_id: Optional[int] = None
 
 class UserLeaderboard(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    user_id: Optional[int] = None
     first_name: str
     last_name: str
-    total_points: int
+    score: int
+    role: Optional[str] = 'user'
 
 class AllUsersResponse(BaseModel):
     users: List[UserLeaderboard]
 
 class UserCompetitionAssign(BaseModel):
     competition_id: Optional[int] = None
+
+
+class MoodleCourseResponse(BaseModel):
+    id: int
+    fullname: str
+    shortname: str
+
+
+class MoodleEnrolRequest(BaseModel):
+    user_id: int
+    course_id: int
+
+
+class MoodleCourseCompletionResponse(BaseModel):
+    """Сводка по core_completion_get_course_completion_status (Moodle)."""
+
+    completion_percent: float
+    completed_criteria: int
+    total_criteria: int
+    moodle_completed: bool
+    course_id: int
+    moodle_user_id: int
+
 
 class UserUpdate(BaseModel):
     first_name: Optional[str] = None
@@ -75,6 +118,7 @@ class TaskCreate(BaseModel):
     ai_analysis_metadata: Optional[dict] = None
     estimated_points: Optional[int] = 0
     due_date: Optional[datetime] = None
+    competition_id: Optional[int] = None
 
 class TaskUpdate(BaseModel):
     status_id: Optional[int] = None
@@ -99,6 +143,8 @@ class TaskResponse(BaseModel):
     completed_at: Optional[datetime]
     created_at: datetime
     updated_at: datetime
+    competition_id: Optional[int] = None
+    tags: Optional[List[TagResponse]] = []
 
 class RewardTypeCreate(BaseModel):
     code: str
@@ -155,6 +201,10 @@ class CompetitionResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+class CompetitionPendingTasksCount(BaseModel):
+    competition_id: int
+    pending_count: int
+
 class Token(BaseModel):
     access_token: str
     token_type: str
@@ -177,3 +227,29 @@ class TaskTitleAndDate(BaseModel):
 class CompetitionDatesResponse(BaseModel):
     start_date: datetime
     end_date: datetime
+
+class ParticipantCreate(BaseModel):
+    competition_id: int
+    user_id: int
+    score: Optional[int] = 0
+
+class ParticipantUpdate(BaseModel):
+    score: Optional[int] = None
+
+class ParticipantResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    competition_id: int
+    user_id: int
+    score: int
+
+
+class UserStatisticsResponse(BaseModel):
+    total_competitions: int
+    total_score: int
+    completed_tasks_count: int
+    wasted_tasks_count: int
+    easy_tasks_count: int
+    medium_tasks_count: int
+    hard_tasks_count: int
+    completed_with_tags_count: int

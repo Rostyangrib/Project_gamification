@@ -1,0 +1,71 @@
+"""Incremental Moodle-to-local-cache synchronization for HR analytics."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from database import MoodleCourseCache, MoodleEnrollment, MoodleSyncState, User
+from moodle_api import MoodleAPIError, list_moodle_user_courses, moodle_completion_summary, moodle_sync_enabled
+
+
+def sync_moodle_analytics(db: Session) -> dict:
+    state = db.query(MoodleSyncState).filter(MoodleSyncState.id == 1).first()
+    if state is None:
+        state = MoodleSyncState(id=1)
+        db.add(state)
+    state.last_started_at = datetime.utcnow()
+    state.status = "running"
+    state.last_error = None
+    db.commit()
+
+    if not moodle_sync_enabled():
+        state.status = "not_configured"
+        state.last_error_at = datetime.utcnow()
+        state.last_error = "MOODLE_URL или MOODLE_TOKEN не настроены"
+        db.commit()
+        return {"status": state.status, "users": 0, "enrollments": 0, "errors": 1}
+
+    users = db.query(User).filter(User.is_active.is_(True), User.moodle_id.isnot(None)).all()
+    enrollment_count = 0
+    errors: list[str] = []
+    sync_time = datetime.utcnow()
+    for user in users:
+        try:
+            courses = list_moodle_user_courses(int(user.moodle_id))
+        except MoodleAPIError as exc:
+            errors.append(f"user:{user.id}: {exc}")
+            continue
+        for course in courses:
+            course_id = int(course["id"])
+            cached_course = db.query(MoodleCourseCache).filter(MoodleCourseCache.id == course_id).first()
+            if cached_course is None:
+                cached_course = MoodleCourseCache(id=course_id, fullname=course.get("fullname") or course.get("shortname") or f"Курс {course_id}")
+                db.add(cached_course)
+            cached_course.fullname = course.get("fullname") or cached_course.fullname
+            cached_course.shortname = course.get("shortname") or ""
+            cached_course.synced_at = sync_time
+            try:
+                progress, completed_criteria, total_criteria, completed = moodle_completion_summary(int(user.moodle_id), course_id)
+            except MoodleAPIError as exc:
+                errors.append(f"user:{user.id}:course:{course_id}: {exc}")
+                progress, completed_criteria, total_criteria, completed = 0.0, 0, 0, False
+            row = db.query(MoodleEnrollment).filter(MoodleEnrollment.user_id == user.id, MoodleEnrollment.course_id == course_id).first()
+            if row is None:
+                row = MoodleEnrollment(user_id=user.id, course_id=course_id)
+                db.add(row)
+            row.progress = progress
+            row.status = "completed" if completed else "in_progress" if completed_criteria else "not_started"
+            row.started_at = row.started_at or (sync_time if completed_criteria else None)
+            row.last_activity_at = sync_time if completed_criteria else row.last_activity_at
+            row.completed_at = row.completed_at or (sync_time if completed else None)
+            row.synced_at = sync_time
+            enrollment_count += 1
+        db.commit()
+
+    state.last_success_at = sync_time if enrollment_count or not errors else state.last_success_at
+    state.status = "partial" if errors and enrollment_count else "error" if errors else "success"
+    state.last_error_at = datetime.utcnow() if errors else None
+    state.last_error = "\n".join(errors[:20]) if errors else None
+    db.commit()
+    return {"status": state.status, "users": len(users), "enrollments": enrollment_count, "errors": len(errors)}

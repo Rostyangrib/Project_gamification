@@ -6,6 +6,10 @@ from sqlalchemy import text
 def unique_email():
     return f"test_{uuid.uuid4()}@example.com"
 
+
+def unique_username():
+    return "t" + uuid.uuid4().hex
+
 @pytest.fixture
 def registered_user(client):
     email = unique_email()
@@ -13,6 +17,7 @@ def registered_user(client):
     res = client.post("/register", json={
         "first_name": "User",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -29,6 +34,7 @@ def registered_admin(client):
     res = client.post("/users", json={
         "first_name": "Admin",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -50,6 +56,7 @@ def registered_manager(client):
     res = client.post("/users", json={
         "first_name": "Manager",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -269,26 +276,22 @@ def test_delete_reward_by_owner(client, registered_user, sample_reward):
 def test_delete_competition_by_manager(client, registered_manager, sample_competition, registered_user):
     """
     Тест удаления соревнования менеджером.
-    Проверяет что менеджер может удалить соревнование и при этом сбрасывается cur_comp у участников.
+    Участники добавляются через POST /participants; после удаления соревнования записей участников нет.
     """
     headers = {"Authorization": f"Bearer {registered_manager['token']}"}
     comp_id = sample_competition["id"]
 
-    # Назначим пользователя на соревнование
-    from db import engine
-    with engine.connect() as conn:
-        conn.execute(text("UPDATE users SET cur_comp = :comp_id WHERE id = :user_id"),
-                     {"comp_id": comp_id, "user_id": registered_user["user"]["id"]})
-        conn.commit()
+    client.post("/participants", json={
+        "competition_id": comp_id,
+        "user_id": registered_user["user"]["id"]
+    }, headers=headers)
 
     response = client.delete(f"/competitions/{comp_id}", headers=headers)
     assert response.status_code == 204
 
-    # Проверим что cur_comp сброшен
-    with engine.connect() as conn:
-        res = conn.execute(text("SELECT cur_comp FROM users WHERE id = :user_id"),
-                           {"user_id": registered_user["user"]["id"]})
-        assert res.fetchone()[0] is None
+    # Соревнование удалено — запрос участников возвращает 404
+    resp = client.get(f"/participants/competition/{comp_id}", headers=headers)
+    assert resp.status_code == 404
 
 def test_delete_competition_by_user_forbidden(client, registered_user, sample_competition):
     """

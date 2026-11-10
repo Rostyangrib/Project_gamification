@@ -24,3 +24,7 @@ wheels/
 .installed.cfg
 *.egg
 
+# JavaScript build/cache files
+node_modules/
+.npm-cache/
+

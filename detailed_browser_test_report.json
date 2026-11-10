@@ -1,0 +1,97 @@
+{
+  "started_at": "2026-09-20T23:28:55.285785",
+  "completed_at": "2026-09-20T23:29:53.015108",
+  "total_tests": 0,
+  "passed_count": 0,
+  "failed_count": 0,
+  "bugs": [
+    {
+      "id": "BUG-001",
+      "category": "Auth/Register",
+      "title": "Некорректное сообщение при дублирующей регистрации",
+      "expected": "Сообщение о том, что пользователь уже существует",
+      "actual": "Фактически: []",
+      "severity": "medium",
+      "screenshot": null,
+      "timestamp": "2026-09-20T23:29:12.435688"
+    },
+    {
+      "id": "BUG-002",
+      "category": "ManagerPage",
+      "title": "Кнопка создания соревнования не найдена",
+      "expected": "Кнопка 'Создать соревнование'",
+      "actual": "Кнопка отсутствует",
+      "severity": "high",
+      "screenshot": null,
+      "timestamp": "2026-09-20T23:29:23.379882"
+    }
+  ],
+  "ux_observations": [],
+  "console_errors": [
+    {
+      "context": "unregistered_login",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "timestamp": 1789918142884
+    },
+    {
+      "context": "unregistered_login",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/assets/index-97226982.js 77:5305 \"Ошибка авторизации:\" Error: Неверный email или пароль. Попробуйте снова.\n    at b (http://localhost:8000/assets/index-97226982.js:78:4595)",
+      "timestamp": 1789918142884
+    },
+    {
+      "context": "duplicate_registration",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/register - Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "timestamp": 1789918149431
+    },
+    {
+      "context": "duplicate_registration",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/assets/index-97226982.js 77:5305 \"Ошибка авторизации:\" Error: Пользователь с таким email уже существует\n    at b (http://localhost:8000/assets/index-97226982.js:78:4839)",
+      "timestamp": 1789918149431
+    },
+    {
+      "context": "open_admin",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808",
+      "timestamp": 1789918166421
+    },
+    {
+      "context": "open_leaderboards",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808",
+      "timestamp": 1789918174590
+    },
+    {
+      "context": "open_statistics",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808",
+      "timestamp": 1789918179209
+    },
+    {
+      "context": "open_profile",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808",
+      "timestamp": 1789918183808
+    },
+    {
+      "context": "open_assistant",
+      "level": "SEVERE",
+      "message": "http://localhost:8000/login - Blocked attempt to show a 'beforeunload' confirmation panel for a frame that never had a user gesture since its load. https://www.chromestatus.com/feature/5082396709879808",
+      "timestamp": 1789918185376
+    }
+  ],
+  "network_errors": [
+    {
+      "context": "unregistered_login",
+      "message": "http://localhost:8000/login - Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    },
+    {
+      "context": "duplicate_registration",
+      "message": "http://localhost:8000/register - Failed to load resource: the server responded with a status of 400 (Bad Request)"
+    }
+  ],
+  "test_steps": []
+}

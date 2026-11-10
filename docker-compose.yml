@@ -1,38 +1,158 @@
-version: '3.8'
+x-platform-environment: &platform-environment
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_USER: ${POSTGRES_USER:-postgres}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:-71856}
+  DB_NAME: ${POSTGRES_DB:-postgres}
+  DB_NAME_TEST: ${DB_NAME_TEST:-tests}
+  TESTING: "false"
+  SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+  ALGORITHM: ${ALGORITHM:-HS256}
+  ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+  JWT_SECRET: ${SECRET_KEY:-change-me-in-production}
+  JWT_ALGORITHM: ${ALGORITHM:-HS256}
+  JWT_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+  COOKIE_NAME: ${COOKIE_NAME:-access_token}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
+  YANDEX_API_KEY: ${YANDEX_API_KEY:-}
+  TASK_CREATION_MODE: ${TASK_CREATION_MODE:-ai}
+  DIRECT_TASK_POINTS: ${DIRECT_TASK_POINTS:-10}
+  MOODLE_URL: ${MOODLE_URL:-https://yousai.ru}
+  MOODLE_TOKEN: ${MOODLE_TOKEN:-}
+  GRAFANA_INFINITY_KEY: ${GRAFANA_INFINITY_KEY:-game-industry-grafana-infinity-dev-key}
+  YC_MAIL_FUNCTION_URL: ${YC_MAIL_FUNCTION_URL:-https://functions.yandexcloud.net/d4e4mc4f2eq9btl09u1n}
 
 services:
-  backend:
-    build: .
-    ports:
-      - "8000:8000"
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
     environment:
-      DB_HOST: db
-      DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: 71856
-      DB_NAME: postgres
-      SECRET_KEY: 123
-      ALGORITHM: HS256
-      ACCESS_TOKEN_EXPIRE_MINUTES: 30
-      YANDEX_API_KEY:
-      DB_NAME_TEST: tests
-      TESTING: "false"
-      INIT_DB: "true"
-    depends_on:
-      - db
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "250"
     volumes:
-      - ./backend_data:/app/backend_data
+      - ./frontend/src:/app/frontend/src
+      - ./frontend/public:/app/frontend/public
+      - ./frontend/index.html:/app/frontend/index.html:ro
+      - ./frontend/vite.config.js:/app/frontend/vite.config.js:ro
+      - ./frontend/tsconfig.json:/app/frontend/tsconfig.json:ro
+      - ./frontend/tailwind.config.js:/app/frontend/tailwind.config.js:ro
+      - ./frontend/postcss.config.js:/app/frontend/postcss.config.js:ro
+      - ./frontend/dist:/app/frontend/dist
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /app/frontend/dist/index.html"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
 
   db:
-    image: postgres:13
+    build:
+      context: .
+      dockerfile: Dockerfile.db
     environment:
-      POSTGRES_PASSWORD: 71856
-      POSTGRES_DB: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-71856}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      TZ: ${TZ:-Asia/Irkutsk}
+      PGTZ: ${TZ:-Asia/Irkutsk}
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_cron
+      - -c
+      - cron.database_name=${POSTGRES_DB:-postgres}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "${DB_HOST_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  mcp:
+    build:
+      context: ./mcp
+    environment:
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:e2b}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      MAX_AGENT_STEPS: ${MAX_AGENT_STEPS:-5}
+      MCP_INTERNAL_TOKEN: ${MCP_INTERNAL_TOKEN:-change-me-in-production}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  web:
+    build: .
+    environment:
+      <<: *platform-environment
+      INIT_DB: "true"
+      # Демо-режим: каждый запуск web полностью пересоздаёт содержимое БД из сидов.
+      RESET_DB_ON_START: "true"
+      MCP_SERVICE_URL: http://mcp:8000
+      MCP_INTERNAL_TOKEN: ${MCP_INTERNAL_TOKEN:-change-me-in-production}
+      MCP_REQUEST_TIMEOUT: ${MCP_REQUEST_TIMEOUT:-120}
+    depends_on:
+      frontend:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    volumes:
+      - ./backend_data:/app/backend_data
+      - ./frontend/dist:/app/frontend/dist:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/api/health').raise_for_status()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  moodle-sync:
+    build: .
+    command: ["python", "moodle_sync_worker.py"]
+    environment:
+      <<: *platform-environment
+      MOODLE_SYNC_INTERVAL_SECONDS: ${MOODLE_SYNC_INTERVAL_SECONDS:-3600}
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_INSTALL_PLUGINS: yesoreyeram-infinity-datasource
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
-
   pgdata:
+  grafana_data:

@@ -1,0 +1,10 @@
+{
+  "business_requirements": 9,
+  "functional_requirements": 32,
+  "use_cases": 20,
+  "mapped_functional_requirements": 32,
+  "pages": 33,
+  "visual_review": "All 33 pages reviewed; pages 11 and 12 checked again after fixing an orphaned list introduction",
+  "pdf_sha256": "5ef097ded936ef270bbeed4f7f6da2a695208564fb1e6502faa770cd2d9567bc",
+  "content_word_check": "All Cyrillic words of 5 or more characters in the body of each source are present in the PDF"
+}

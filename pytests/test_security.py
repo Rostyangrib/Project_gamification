@@ -5,6 +5,10 @@ import uuid
 def unique_email():
     return f"test_{uuid.uuid4()}@example.com"
 
+
+def unique_username():
+    return "t" + uuid.uuid4().hex
+
 @pytest.fixture
 def registered_user(client):
     email = unique_email()
@@ -12,6 +16,7 @@ def registered_user(client):
     res = client.post("/register", json={
         "first_name": "User",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -48,7 +53,8 @@ def test_name_sql_injection(client):
     response = client.post("/register", json={
         "first_name": "Test'; DROP TABLE users; --",
         "last_name": "User",
-        "email": "injection@test.com",
+        "username": unique_username(),
+        "email": unique_email(),
         "password": "123456"
     })
     assert response.status_code in (201, 400)

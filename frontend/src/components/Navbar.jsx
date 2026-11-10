@@ -1,133 +1,188 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import {
+  AssistantIcon, BrandMark, ChartIcon, CloseIcon, HomeIcon, LeaderboardIcon,
+  LogOutIcon, MenuIcon, MoonIcon, SettingsIcon, SunIcon, TrophyIcon,
+} from './DashboardIcons.jsx';
+import styles from '../styles/Sidebar.module.css';
 
-const Navbar = () => {
-  const { isAuthenticated, logout, user } = useAuth();
+const roleLabels = { user: 'Сотрудник', manager: 'Менеджер', admin: 'Администратор', guest: 'Гость' };
+
+const isRouteActive = (pathname, target) => (
+  target === '/' ? pathname === target : pathname === target || pathname.startsWith(`${target}/`)
+);
+
+function AppSidebar({ mobile = false, onClose, closeButtonRef }) {
+  const { logout, user } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
+  const isManagement = user?.role === 'manager' || user?.role === 'admin';
+  const navItems = isManagement
+    ? [
+        { to: '/manager', label: 'Соревнования', icon: TrophyIcon },
+        { to: '/leaderboards', label: 'Список лидеров', icon: LeaderboardIcon },
+        { to: '/statistics', label: 'Статистика', icon: ChartIcon },
+        { to: '/assistant', label: 'MCP-ассистент', icon: AssistantIcon },
+        ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Администрирование', icon: SettingsIcon }] : []),
+      ]
+    : [
+        { to: '/', label: 'Главная', icon: HomeIcon },
+        { to: '/leaderboards', label: 'Список лидеров', icon: TrophyIcon },
+        { to: '/statistics', label: 'Статистика', icon: ChartIcon },
+      ];
 
-  // Не показываем navbar на странице авторизации
-  if (location.pathname === '/login') {
-    return null;
-  }
+  const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ')
+    || user?.username || 'Пользователь';
+  const initials = [user?.first_name, user?.last_name]
+    .filter(Boolean).map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'П';
 
-  const isActive = (path) => {
-    return location.pathname === path;
+  const signOut = () => {
+    logout();
+    onClose?.();
+    navigate('/login');
   };
 
   return (
-    <nav className="bg-white dark:bg-gray-800 shadow-md border-b border-gray-200 dark:border-gray-700">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
-          <div className="flex items-center space-x-8">
-            <Link
-              to="/"
-              className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                isActive('/')
-                  ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30'
-                  : 'text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-              }`}
-            >
-              {isAuthenticated && (user?.role === 'admin' || user?.role === 'manager') 
-                ? 'Главная' 
-                : 'Панель геймификации'}
-            </Link>
-            {isAuthenticated && user?.role === 'user' && (
-              <Link
-                to="/leaderboards"
-                className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                  isActive('/leaderboards')
-                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30'
-                    : 'text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                }`}
-              >
-                Список лидеров
-              </Link>
-            )}
-            {isAuthenticated && (user?.role === 'admin' || user?.role === 'manager') && (
-              <Link
-                to="/manager"
-                className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                  isActive('/manager')
-                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30'
-                    : 'text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                }`}
-              >
-                Управление соревнованиями
-              </Link>
-            )}
-            {isAuthenticated && user?.role === 'admin' && (
-              <Link
-                to="/admin"
-                className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                  isActive('/admin')
-                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30'
-                    : 'text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                }`}
-              >
-                Админ-панель
-              </Link>
-            )}
-          </div>
-          <div className="flex items-center space-x-4">
-            {isAuthenticated && user && (
-              <div className="flex items-center space-x-2 text-sm text-gray-700 dark:text-gray-200">
-                {user.role !== 'admin' && user.role !== 'manager' && (
-                  <span className="px-2 py-1 rounded-full bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 font-semibold">
-                    {user.total_points ?? 0} баллов
-                  </span>
-                )}
-                <button
-                  onClick={() => navigate('/profile')}
-                  className="px-2 py-1 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-indigo-600 dark:text-indigo-300 font-medium"
-                  title="Профиль"
-                >
-                  {user.email}
-                </button>
-              </div>
-            )}
-            <button
-              onClick={toggleTheme}
-              className="p-2 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-              aria-label="Переключить тему"
-            >
-              {theme === 'dark' ? (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
-                </svg>
-              ) : (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-                </svg>
-              )}
-            </button>
-            {isAuthenticated ? (
-              <button
-                onClick={() => {
-                  logout();
-                  navigate('/login');
-                }}
-                className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-md transition-colors"
-              >
-                Выйти
-              </button>
-            ) : (
-              <button
-                onClick={() => navigate('/login')}
-                className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 rounded-md transition-colors"
-              >
-                Войти
-              </button>
-            )}
-          </div>
-        </div>
+    <aside className={`${styles.sidebar} ${mobile ? styles.mobileSidebar : ''}`} aria-label="Основная навигация">
+      <div className={styles.logoRow}>
+        <Link className={styles.brandLink} to={isManagement ? '/manager' : '/'} onClick={onClose} aria-label="На главную">
+          <BrandMark className={styles.logo} />
+        </Link>
+        {mobile && (
+          <button ref={closeButtonRef} className={styles.iconButton} type="button" onClick={onClose} aria-label="Закрыть меню">
+            <CloseIcon size={21} />
+          </button>
+        )}
       </div>
+
+      <nav className={styles.navigation} aria-label="Разделы сервиса">
+        {navItems.map(({ to, label, icon: NavIcon }) => {
+          const active = isRouteActive(location.pathname, to);
+          return (
+            <Link key={to} to={to} onClick={onClose} className={active ? styles.active : ''} aria-current={active ? 'page' : undefined}>
+              <span className={styles.navIcon}><NavIcon size={20} /></span>
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className={styles.sidebarFooter}>
+        <div className={styles.themeControl}>
+          <SunIcon size={18} />
+          <button
+            type="button"
+            className={theme === 'dark' ? styles.toggleOn : ''}
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
+            aria-pressed={theme === 'dark'}
+          ><span /></button>
+          <MoonIcon size={18} />
+        </div>
+
+        <button
+          type="button"
+          className={`${styles.profile} ${isRouteActive(location.pathname, '/profile') ? styles.profileActive : ''}`}
+          onClick={() => { onClose?.(); navigate('/profile'); }}
+          aria-current={isRouteActive(location.pathname, '/profile') ? 'page' : undefined}
+        >
+          <span className={styles.avatar} aria-hidden="true">{initials}</span>
+          <span className={styles.profileCopy}>
+            <strong>{displayName}</strong>
+            <small>{roleLabels[user?.role] || user?.role || 'Сотрудник'}</small>
+          </span>
+        </button>
+
+        <button type="button" className={styles.logout} onClick={signOut}>
+          <LogOutIcon size={20} /><span>Выйти</span>
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function LegacyNavbar() {
+  const { isAuthenticated, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const navigate = useNavigate();
+  return (
+    <nav className={styles.legacyNav} aria-label="Основная навигация">
+      <Link to="/">Главная</Link><span />
+      <button type="button" onClick={toggleTheme}>{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>
+      {isAuthenticated
+        ? <button type="button" onClick={() => { logout(); navigate('/login'); }}>Выйти</button>
+        : <button type="button" onClick={() => navigate('/login')}>Войти</button>}
     </nav>
   );
-};
+}
 
-export default Navbar;
+export default function Navbar() {
+  const { isAuthenticated, user } = useAuth();
+  const location = useLocation();
+  const [open, setOpen] = useState(false);
+  const menuButtonRef = useRef(null);
+  const closeButtonRef = useRef(null);
+  const dialogRef = useRef(null);
 
+  useEffect(() => setOpen(false), [location.pathname]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = dialogRef.current?.querySelectorAll('a[href], button:not([disabled])');
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+      menuButtonRef.current?.focus();
+    };
+  }, [open]);
+
+  if (location.pathname === '/login') return null;
+  if (!isAuthenticated) return <LegacyNavbar />;
+
+  return (
+    <>
+      <div className={styles.desktop}><AppSidebar /></div>
+      <header className={styles.mobileHeader}>
+        <Link to={user?.role === 'manager' || user?.role === 'admin' ? '/manager' : '/'} aria-label="На главную">
+          <BrandMark className={styles.mobileLogo} />
+        </Link>
+        <button ref={menuButtonRef} className={styles.iconButton} type="button" onClick={() => setOpen(true)} aria-label="Открыть меню" aria-expanded={open} aria-controls="mobile-navigation">
+          <MenuIcon size={22} />
+        </button>
+      </header>
+      {open && (
+        <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+          <div id="mobile-navigation" ref={dialogRef} className={styles.drawer} role="dialog" aria-modal="true" aria-label="Меню">
+            <AppSidebar mobile onClose={() => setOpen(false)} closeButtonRef={closeButtonRef} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

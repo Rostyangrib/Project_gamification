@@ -19,6 +19,10 @@ def create_token(user_id: int, email: str, role: str = "user"):
 def unique_email():
     return f"test_{uuid.uuid4()}@example.com"
 
+
+def unique_username():
+    return "t" + uuid.uuid4().hex
+
 @pytest.fixture
 def registered_user(client):
     email = unique_email()
@@ -26,6 +30,7 @@ def registered_user(client):
     res = client.post("/register", json={
         "first_name": "User",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -42,6 +47,7 @@ def registered_admin(client):
     res = client.post("/register", json={
         "first_name": "Admin",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -62,6 +68,7 @@ def registered_manager(client):
     res = client.post("/register", json={
         "first_name": "Manager",
         "last_name": "Test",
+        "username": unique_username(),
         "email": email,
         "password": password
     })
@@ -161,6 +168,7 @@ def test_update_own_user_duplicate_email(client, registered_user):
     client.post("/register", json={
         "first_name": "Other",
         "last_name": "User",
+        "username": unique_username(),
         "email": other_email,
         "password": "pass123"
     })
@@ -209,48 +217,49 @@ def test_update_nonexistent_user_by_admin(client, registered_admin):
     assert response.status_code == 404
 
 
-# /users/{id}/competition
+# Назначение пользователя на соревнование через POST /participants
 def test_assign_user_to_competition(client, registered_manager, registered_user, sample_competition):
     """
-    Тест назначения пользователя на соревнование менеджером.
-    Проверяет что менеджер может назначить пользователя на соревнование через PUT /users/{id}/competition.
+    Тест назначения пользователя на соревнование менеджером через POST /participants.
+    После добавления в участники current_competition_id в GET /users/me совпадает с соревнованием.
     """
     headers = {"Authorization": f"Bearer {registered_manager['token']}"}
-    response = client.put(f"/users/{registered_user['user']['id']}/competition", json={
-        "competition_id": sample_competition["id"]
+    response = client.post("/participants", json={
+        "competition_id": sample_competition["id"],
+        "user_id": registered_user["user"]["id"]
     }, headers=headers)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["cur_comp"] == sample_competition["id"]
-    assert data["total_points"] == 0
+    assert response.status_code == 201
+    me = client.get("/users/me", headers={"Authorization": f"Bearer {registered_user['token']}"}).json()
+    assert me["current_competition_id"] == sample_competition["id"]
 
 
 def test_remove_user_from_competition(client, registered_manager, registered_user, sample_competition):
     """
-    Тест снятия пользователя с соревнования менеджером.
-    Проверяет что менеджер может снять пользователя с соревнования, установив competition_id в None.
+    Тест снятия пользователя с соревнования менеджером через DELETE участника.
     """
-    # Сначала назначим
-    headers = {"Authorization": f"Bearer {registered_manager['token']}"}
-    client.put(f"/users/{registered_user['user']['id']}/competition", json={
-        "competition_id": sample_competition["id"]
-    }, headers=headers)
-    # Теперь уберём
-    response = client.put(f"/users/{registered_user['user']['id']}/competition", json={
-        "competition_id": None
-    }, headers=headers)
-    assert response.status_code == 200
-    assert response.json()["cur_comp"] is None
+    headers_manager = {"Authorization": f"Bearer {registered_manager['token']}"}
+    client.post("/participants", json={
+        "competition_id": sample_competition["id"],
+        "user_id": registered_user["user"]["id"]
+    }, headers=headers_manager)
+    response = client.delete(
+        f"/participants/competition/{sample_competition['id']}/user/{registered_user['user']['id']}",
+        headers=headers_manager
+    )
+    assert response.status_code == 204
+    me = client.get("/users/me", headers={"Authorization": f"Bearer {registered_user['token']}"}).json()
+    # После удаления единственного участия current_competition_id станет None
+    assert me["current_competition_id"] is None
 
 
 def test_assign_to_nonexistent_competition(client, registered_manager, registered_user):
     """
-    Тест назначения пользователя на несуществующее соревнование.
-    Проверяет что попытка назначить пользователя на несуществующее соревнование возвращает 404 Not Found.
+    Тест назначения пользователя на несуществующее соревнование через POST /participants.
     """
     headers = {"Authorization": f"Bearer {registered_manager['token']}"}
-    response = client.put(f"/users/{registered_user['user']['id']}/competition", json={
-        "competition_id": 999999
+    response = client.post("/participants", json={
+        "competition_id": 999999,
+        "user_id": registered_user["user"]["id"]
     }, headers=headers)
     assert response.status_code == 404
 
@@ -332,33 +341,31 @@ def test_update_task_success(client, registered_user, sample_task, sample_task_s
 
 
 def test_update_task_status_to_done_during_competition(
-    client, registered_user, sample_competition, registered_admin
+    client, registered_user, sample_competition, registered_admin, registered_manager
 ):
     """
     Тест обновления статуса задачи на "Выполнено" во время соревнования.
-    Проверяет что пользователь может обновить статус задачи на "done" во время участия в соревновании.
+    Задача привязана к соревнованию через competition_id.
     """
-    # Назначим пользователя на соревнование
-    from db import engine
-    with engine.connect() as conn:
-        conn.execute(text("UPDATE users SET cur_comp = :comp_id WHERE id = :user_id"),
-                     {"comp_id": sample_competition["id"], "user_id": registered_user["user"]["id"]})
-        conn.commit()
+    # Добавляем пользователя в участники соревнования
+    headers_manager = {"Authorization": f"Bearer {registered_manager['token']}"}
+    client.post("/participants", json={
+        "competition_id": sample_competition["id"],
+        "user_id": registered_user["user"]["id"]
+    }, headers=headers_manager)
 
     headers = {"Authorization": f"Bearer {registered_user['token']}"}
-    # Создадим статус через админа
     done_status = client.post("/task-statuses", json={"code": "done", "name": "Выполнено"},
                               headers={"Authorization": f"Bearer {registered_admin['token']}"})
     done_id = done_status.json()["id"]
 
-    # Создадим задачу
     task = client.post("/tasks", json={
         "title": "Task for done test",
         "status_id": 1,
-        "due_date": "2025-12-31T23:59:59"
+        "due_date": "2025-12-31T23:59:59",
+        "competition_id": sample_competition["id"]
     }, headers=headers).json()
 
-    # Обновим статус на done
     response = client.put(f"/tasks/{task['id']}", json={"status_id": done_id}, headers=headers)
     assert response.status_code == 200
 
