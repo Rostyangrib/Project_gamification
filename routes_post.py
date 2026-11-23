@@ -1,14 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from passlib.context import CryptContext
 from datetime import datetime
 import re
+import os
 from ml.ai_analyzer import analyze_task, YandexRateLimitError, YandexAPIError
 
 from db import get_db
 from database import (
-    User, TaskStatus, Tag, TaskTag, Task, RewardType, Reward, Competition
+    User, TaskStatus, TaskStatusHistory, Tag, TaskTag, Task, RewardType, Reward, Competition, Participant
 )
 from schemas import (
     UserCreate, UserResponse, Token, UserLogin,
@@ -18,14 +19,49 @@ from schemas import (
     RewardTypeCreate, RewardTypeResponse,
     RewardCreate, RewardResponse,
     TaskTagCreate, CompetitionCreate,
-    CompetitionResponse
+    CompetitionResponse, ParticipantCreate, ParticipantResponse,
+    MoodleEnrolRequest,
 )
 from auth import verify_password, get_password_hash, create_access_token
 from dependencies import get_current_user, require_admin, require_manager
+from app.services.abac import AbacEngine
+from moodle_api import (
+    ensure_moodle_user,
+    MoodleAPIError,
+    enrol_user_in_moodle_course,
+    moodle_sync_enabled,
+)
+from mail_yc_function import schedule_task_assigned_email
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 router = APIRouter()
+
+
+def _assign_moodle_id(db_user: User, password: str, db: Session) -> None:
+    """Автоматически привязывает новую общую учётную запись к Moodle."""
+
+    if os.getenv("TESTING", "false").lower() == "true" or not moodle_sync_enabled():
+        return
+    try:
+        moodle_id = ensure_moodle_user(
+            username=db_user.username,
+            email=db_user.email,
+            password=password,
+            first_name=db_user.first_name,
+            last_name=db_user.last_name,
+        )
+        if moodle_id is not None:
+            db_user.moodle_id = moodle_id
+            db.commit()
+            db.refresh(db_user)
+    except MoodleAPIError as exc:
+        db.delete(db_user)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Ошибка регистрации в Moodle: {exc}",
+        ) from exc
 
 # Регистрация пользователя
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -35,31 +71,88 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=400, detail="Пользователь с таким email уже существует"
         )
+    if db.query(User).filter(User.username == user.username).first():
+        raise HTTPException(
+            status_code=400, detail="Пользователь с таким именем пользователя уже существует"
+        )
     # Шифрование пароля
     hashed_password = get_password_hash(user.password)
     db_user = User(
         first_name=user.first_name,
         last_name=user.last_name,
+        name=f"{user.first_name} {user.last_name}".strip(),
+        username=user.username,
         email=user.email,
         password_hash=hashed_password,
-        total_points=0,
         role="user"
     )
     # Запись в бд
-    db.add(db_user)
-    db.commit()
-    db.refresh(db_user)
+    try:
+        db.add(db_user)
+        db.commit()
+        db.refresh(db_user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Пользователь с таким email или именем пользователя уже существует",
+        ) from None
+
+    _assign_moodle_id(db_user, user.password, db)
+
     return db_user
+
+
+@router.post("/moodle/enrol", status_code=status.HTTP_204_NO_CONTENT)
+def moodle_enrol_user(
+    body: MoodleEnrolRequest,
+    current_user: dict = Depends(require_manager),
+    db: Session = Depends(get_db),
+):
+    """Зачисление выбранного пользователя (moodle_id) на курс Moodle (ручное зачисление)."""
+    if not moodle_sync_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Интеграция с Moodle не настроена (MOODLE_WS_URL / MOODLE_WS_TOKEN)",
+        )
+    target = db.query(User).filter(User.id == body.user_id).first()
+    if not target or target.role != "user":
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    if target.moodle_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="У пользователя нет учётной записи в Moodle (moodle_id). Зарегистрируйте его через систему.",
+        )
+    try:
+        enrol_user_in_moodle_course(
+            moodle_user_id=target.moodle_id,
+            course_id=body.course_id,
+        )
+    except MoodleAPIError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def create_user(user: UserCreate, db: Session = Depends(get_db)):
+    if db.query(User).filter(User.email == user.email).first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Пользователь с таким email уже существует",
+        )
+    if db.query(User).filter(User.username == user.username).first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Пользователь с таким именем пользователя уже существует",
+        )
     hashed_password = pwd_context.hash(user.password[:72])
     db_user = User(
         first_name=user.first_name,
         last_name=user.last_name,
+        name=f"{user.first_name} {user.last_name}".strip(),
+        username=user.username,
         email=user.email,
-        password_hash=hashed_password,
-        total_points=0
+        password_hash=hashed_password
     )
     try:
         db.add(db_user)
@@ -69,8 +162,9 @@ def create_user(user: UserCreate, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пользователь с таким email уже существует"
+            detail="Пользователь с таким email или именем пользователя уже существует"
         )
+    _assign_moodle_id(db_user, user.password, db)
     return db_user
 
 # Логин
@@ -84,6 +178,13 @@ def login(user: UserLogin, db: Session = Depends(get_db)):
             detail="Неверный email или пароль",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if os.getenv("TESTING", "false").lower() != "true":
+        decision = AbacEngine(db).evaluate_access(db_user, "login")
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"detail": "Вход запрещён", "reason": decision.reason},
+            )
     # Генерируем токен
     access_token = create_access_token(str(db_user.id), db_user.role)
     return {
@@ -92,9 +193,9 @@ def login(user: UserLogin, db: Session = Depends(get_db)):
         "user": {
             "id": str(db_user.id),
             "email": db_user.email,
+            "username": db_user.username,
             "first_name": db_user.first_name,
             "last_name": db_user.last_name,
-            "total_points": db_user.total_points,
             "role": db_user.role
         }
     }
@@ -179,7 +280,7 @@ def create_task(
         raise HTTPException(status_code=404, detail="TaskStatus не найден")
 
     try:
-        ai_result = analyze_task(task.title, task.description or "")
+        ai_result = analyze_task(task.title, task.description or "", generate_details=True)
     except YandexRateLimitError as e:
         # Пробрасываем ошибку rate limit, чтобы тесты могли её зафиксировать
         raise HTTPException(
@@ -205,19 +306,30 @@ def create_task(
 
     db_task = Task(
         user_id=current_user["user"].id,
+        competition_id=task.competition_id,
         #board_id=task.board_id,
         status_id=task.status_id,
         #category_id=task.category_id,
-        title=task.title,
-        description=task.description,
+        title=ai_result.get("title", task.title),
+        description=ai_result.get("description", task.description),
         estimated_points=estimated_points,
         ai_analysis_metadata=ai_metadata,
         due_date=task.due_date,
         awarded_points=0
     )
     db.add(db_task)
+    db.flush()
+    db.add(TaskStatusHistory(task_id=db_task.id, to_status_id=db_task.status_id, due_date_snapshot=db_task.due_date, changed_by_id=current_user["user"].id))
     db.commit()
     db.refresh(db_task)
+    st = db.query(TaskStatus).filter(TaskStatus.id == db_task.status_id).first()
+    due_str = db_task.due_date.strftime("%d.%m.%Y") if db_task.due_date else "—"
+    schedule_task_assigned_email(
+        current_user["user"].email,
+        db_task.title,
+        due_str,
+        st.name if st else "",
+    )
     return db_task
 
 @router.post("/tasks/{user_id}", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
@@ -235,7 +347,7 @@ def create_task(
         raise HTTPException(status_code=404, detail="TaskStatus не найден")
 
     try:
-        ai_result = analyze_task(task.title, task.description or "")
+        ai_result = analyze_task(task.title, task.description or "", generate_details=True)
     except YandexRateLimitError as e:
         # Пробрасываем ошибку rate limit, чтобы тесты могли её зафиксировать
         raise HTTPException(
@@ -262,17 +374,28 @@ def create_task(
     # Создаем задачу для указанного пользователя
     db_task = Task(
         user_id=user_id,
+        competition_id=task.competition_id,
         status_id=task.status_id,
-        title=task.title,
-        description=task.description,
+        title=ai_result.get("title", task.title),
+        description=ai_result.get("description", task.description),
         estimated_points=estimated_points,
         ai_analysis_metadata=ai_metadata,
         due_date=task.due_date,
         awarded_points=0
     )
     db.add(db_task)
+    db.flush()
+    db.add(TaskStatusHistory(task_id=db_task.id, to_status_id=db_task.status_id, due_date_snapshot=db_task.due_date, changed_by_id=current_user["user"].id))
     db.commit()
     db.refresh(db_task)
+    st = db.query(TaskStatus).filter(TaskStatus.id == db_task.status_id).first()
+    due_str = db_task.due_date.strftime("%d.%m.%Y") if db_task.due_date else "—"
+    schedule_task_assigned_email(
+        user.email,
+        db_task.title,
+        due_str,
+        st.name if st else "",
+    )
     return db_task
 
 
@@ -365,8 +488,24 @@ def create_reward(
     db.commit()
     db.refresh(db_reward)
 
-    current_user["user"].total_points += points_to_award
-    db.commit()
+    # Обновляем score в participants по competition_id задачи (если награда за задачу и у задачи есть соревнование)
+    task_for_comp = None
+    if reward.reason and "Выполнена задача" in reward.reason:
+        task_id_match = re.search(r'ID:\s*(\d+)', reward.reason)
+        if task_id_match:
+            try:
+                tid = int(task_id_match.group(1))
+                task_for_comp = db.query(Task).filter(Task.id == tid, Task.user_id == current_user["user"].id).first()
+            except (ValueError, AttributeError):
+                pass
+    if task_for_comp and task_for_comp.competition_id:
+        participant = db.query(Participant).filter(
+            Participant.competition_id == task_for_comp.competition_id,
+            Participant.user_id == current_user["user"].id
+        ).first()
+        if participant:
+            participant.score += points_to_award
+            db.commit()
 
     return db_reward
 
@@ -409,6 +548,7 @@ def create_task_single(
 
     db_task = Task(
         user_id=current_user["user"].id,
+        competition_id=task.competition_id,
         status_id=task.status_id,
         title=task.title,
         description=task.description,
@@ -418,6 +558,52 @@ def create_task_single(
         awarded_points=0
     )
     db.add(db_task)
+    db.flush()
+    db.add(TaskStatusHistory(task_id=db_task.id, to_status_id=db_task.status_id, due_date_snapshot=db_task.due_date, changed_by_id=current_user["user"].id))
     db.commit()
     db.refresh(db_task)
+    st = db.query(TaskStatus).filter(TaskStatus.id == db_task.status_id).first()
+    due_str = db_task.due_date.strftime("%d.%m.%Y") if db_task.due_date else "—"
+    schedule_task_assigned_email(
+        current_user["user"].email,
+        db_task.title,
+        due_str,
+        st.name if st else "",
+    )
     return db_task
+
+@router.post("/participants", response_model=ParticipantResponse, status_code=status.HTTP_201_CREATED)
+def create_participant(
+    participant: ParticipantCreate,
+    current_user: dict = Depends(require_manager),
+    db: Session = Depends(get_db)
+):
+    """Создает запись участника соревнования и назначает пользователя на соревнование"""
+    # Проверяем существование соревнования
+    competition = db.query(Competition).filter(Competition.id == participant.competition_id).first()
+    if not competition:
+        raise HTTPException(status_code=404, detail="Соревнование не найдено")
+    
+    # Проверяем существование пользователя
+    user = db.query(User).filter(User.id == participant.user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    
+    # Проверяем, не существует ли уже такая запись
+    existing = db.query(Participant).filter(
+        Participant.competition_id == participant.competition_id,
+        Participant.user_id == participant.user_id
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Участник уже зарегистрирован на это соревнование")
+
+    # Создаем новую запись participant
+    db_participant = Participant(
+        competition_id=participant.competition_id,
+        user_id=participant.user_id,
+        score=participant.score or 0
+    )
+    db.add(db_participant)
+    db.commit()
+    db.refresh(db_participant)
+    return db_participant

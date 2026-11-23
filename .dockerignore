@@ -1,0 +1,15 @@
+.git
+.env
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/node_modules
+**/.npm-cache
+frontend/dist
+test_reports
+backend_data
+db_backup.sql
+.env.*
+shared
+backups
+.deploy.lock

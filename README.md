@@ -1,56 +1,135 @@
-# Project_gamification
+# Game Industry Platform
 
-### Как запустить проект
+## Снимок рабочей версии от 24 ноября 2026 года
 
-1. Запустить Docker
-2. Запустить ```docker-compose build```
-3. Запустить ```docker-compose up```
-4. Перейти по адресу 0.0.0.0:8000
-5. Откроется само веб-приложение с frontend части
+В этой ветке собраны исходники веб-приложения, MCP и синхронизации Moodle из работающей версии. Конфигурация Compose и Dockerfile используют исходники из этой ветки.
 
+### Сборка и запуск
 
-### Запуск без докера
+1. Создайте каталог `shared` и скопируйте `.env.example` в `shared/.env`. Заполните пароли, ключи и параметры используемых интеграций.
+2. Для отдельной установки на Linux создайте сеть командой `docker network create --subnet 172.30.71.0/24 game-industry_default`.
+3. Выполните `./compose.sh build db mcp web`, затем `./compose.sh up -d`.
+4. Для MCP загрузите модель командой `./compose.sh exec ollama ollama pull gemma4:e2b`.
 
-1. ```pip install -r requirements.txt ``` - для установки зависимостей  
-2. ```cd frontend``` - перейти в папку frontend  
-3. ```npm install``` - установка зависимостей для frontend
-4. ```npm run build``` - сборка react
-5. ```cd ..``` - возврат в корень проекта
-6. ```python start.py``` - запуск приложения
+Веб-приложение доступно на `http://localhost:8080`. Файл `nginx.conf` содержит пример обратного прокси для веб-приложения, Grafana и отдельной установки Moodle.
 
-### Тесты производительности locust
-```locust -f locust/locustfile.py --host=http://127.0.0.1:8000/```
+Геймификация и ABAC/Moodle-интерфейс работают как одно веб-приложение: один
+FastAPI-бэкенд, один React bundle и одна общая модель данных. MCP-сервер изолирован
+в отдельном внутреннем контейнере и не содержит web-интерфейс или доступ к БД.
 
-### Тесты Pytest
+## Архитектура
 
-```python pytest\generate_full_report.py```  
-```start test_reports\full_test_report.html```
+- `web` — единый FastAPI + React: геймификация, ABAC, управление Moodle и чат;
+- `mcp` — внутренний MCP/Ollama-сервис, доступный только контейнеру `web`;
+- `db` — общий PostgreSQL;
+- `grafana` — дашборды.
 
+ABAC/Moodle API подключены к тому же объекту FastAPI, что и маршруты
+геймификации. Исходники MCP-интерфейса находятся в `frontend/src/mcp` и входят в
+ту же Vite-сборку. Отдельных `mcp-backend` и `mcp-frontend` больше нет.
 
-### Доступ к админ-панели
+## Запуск
 
-1. В адресной строке перейти по 0.0.0.0:8000/docs
-2. Откроется страница c /get, /post, /put и /delete запросами
-3. Чтобы воспользоваться запросами, необходимо авторизоваться в системе:
-    - Если ещё нет профиля, нужно его создать с помощью /register:
-      - Нажать "Try It Out"
-      - /post запрос /register имеет следующие поля, здесь указываем свои данные
-        - {
-            "first_name": "string",
-            "last_name": "string",
-            "email": "user@example.com",
-            "password": "string"
-          }
-      - После нажимаем Execute и создается профиль (по умолчанию с ролью user)
-    - Далее нужно получить токен:
-      - Воспользуемся /login, в полях указываем почту и пароль от своего профиля
-      - Запрос возвращает:
-        - {
-            "access_token": "your_token",
-            "token_type": "bearer"
-          }
-      - Копируем данный токен
-    - В верней части страницы есть кнопка Authorize, где нужно вставить полученный токен и нажать Authorize
-    - Поздравляем, мы вошли в админ-панель!
+1. Отредактируйте существующий `.env`. Если файла нет, создайте его из примера:
 
-4. После этого можно воспользоваться всеми запросами
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Укажите в `.env` адрес Moodle и токен веб-сервиса:
+
+   ```dotenv
+   MOODLE_URL=https://your-moodle.example.com
+   MOODLE_TOKEN=your-token
+   ```
+
+3. Соберите и запустите весь проект одной командой:
+
+   ```powershell
+   docker compose up --build -d
+   ```
+
+4. Проверьте контейнеры:
+
+   ```powershell
+   docker compose ps -a
+   ```
+
+Сервисы после запуска:
+
+- единое веб-приложение — http://localhost:8000;
+- MCP-ассистент — http://localhost:8000/assistant;
+- общая Swagger-документация — http://localhost:8000/docs;
+- Grafana — http://localhost:3000;
+- PostgreSQL с хоста — `localhost:5433`.
+
+Контейнер `mcp` не публикует порт на хост. Для внутренних вызовов задайте один и
+тот же `MCP_INTERNAL_TOKEN` контейнерам через Compose (это делается автоматически
+из `.env`).
+
+Для просмотра логов используйте `docker compose logs -f`, для остановки — `docker compose down`.
+
+## Общая база данных и авторизация
+
+При старте контейнер `web` идемпотентно создаёт и обновляет схему. За основу взята схема платформы геймификации; в неё добавлены таблицы MCP:
+
+- `policies`;
+- `audit_logs`;
+- `external_services`.
+
+Таблица `users` едина для обоих сервисов. Она содержит данные платформы (`first_name`, `last_name`, `username`, `email`, `password_hash`) и поля MCP/ABAC (`name`, `role`, `department`, `clearance_level`, `location`, `is_active`), а также `moodle_id`.
+
+При регистрации пользователь ищется в Moodle по email. Если его ещё нет, сервис
+создаёт пользователя через `core_user_create_users` и сохраняет полученный
+`moodle_id` в общей таблице. При инициализации БД также выполняется пакетная
+синхронизация `moodle_id`, если задан `MOODLE_TOKEN`.
+
+Инициализация идемпотентна и сохраняет существующие данные. `RESET_DB_ON_START=true` предназначен только для явного полного пересоздания данных при разработке.
+
+## Тестовая учётная запись
+
+После первой инициализации доступна запись администратора:
+
+- email: `admin@admin.com`;
+- пароль: `Moodle123!`.
+
+Эта запись подходит для входа во все разделы единого веб-приложения.
+
+## Локальный запуск платформы без Docker
+
+```powershell
+pip install -r requirements.txt
+Set-Location frontend
+npm install
+npm run build
+Set-Location ..
+python start.py
+```
+
+MCP-сервис и PostgreSQL рекомендуется запускать через Docker Compose.
+
+## Тесты
+
+```powershell
+python -m pytest
+locust -f locust/locustfile.py --host=http://127.0.0.1:8000/
+```
+## Разработка фронтенда в Docker
+
+При запуске через Docker Compose сервис `frontend` следит за файлами в
+`frontend/src` и автоматически обновляет production-сборку в `frontend/dist`.
+Backend раздаёт этот каталог на прежнем адресе `http://localhost:8000`.
+
+После первого запуска контейнеров менять и пересобирать их не требуется:
+
+```bash
+docker compose up --build
+```
+
+Измените JSX или CSS в `frontend/src`, дождитесь сообщения `built in ...` в
+логе сервиса `frontend` и обновите страницу браузера. Для просмотра лога
+сборщика используйте:
+
+```bash
+docker compose logs -f frontend
+```

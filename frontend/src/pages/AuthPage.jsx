@@ -1,348 +1,244 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useTheme } from '../context/ThemeContext.jsx';
+import { BrandMark, CheckIcon, MoonIcon, SunIcon } from '../components/DashboardIcons.jsx';
+import styles from '../styles/AuthPage.module.css';
+
+const EyeIcon = ({ hidden = false }) => (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {hidden ? (
+      <><path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 4.2A10.6 10.6 0 0 1 12 4c6.5 0 10 8 10 8a17.7 17.7 0 0 1-2.1 3.3M6.6 6.6C3.6 8.6 2 12 2 12s3.5 8 10 8a10.4 10.4 0 0 0 5.4-1.5"/></>
+    ) : (
+      <><path d="M2 12s3.5-8 10-8 10 8 10 8-3.5 8-10 8S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>
+    )}
+  </svg>
+);
 
 const AuthPage = () => {
   const { setToken } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const pageRef = useRef(null);
   const [isLogin, setIsLogin] = useState(true);
   const [formData, setFormData] = useState({
-    email: '',
-    password: '',
-    confirmPassword: '',
-    firstName: '',
-    lastName: ''
+    email: '', password: '', confirmPassword: '', firstName: '', lastName: '', username: '',
   });
   const [errors, setErrors] = useState({});
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Установка заголовка страницы
+  useGSAP(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    gsap.from(`.${styles.brandContent}`, { x: -24, opacity: 0, duration: 0.7, ease: 'power3.out' });
+    gsap.from(`.${styles.formShell}`, { x: 24, opacity: 0, duration: 0.65, ease: 'power3.out', delay: 0.08 });
+    gsap.to(`.${styles.ambientOrb}`, { x: 18, y: -12, duration: 7, repeat: -1, yoyo: true, ease: 'sine.inOut' });
+  }, { scope: pageRef });
+
   useEffect(() => {
-    document.title = 'Вход | Геймификация предприятий';
+    document.title = `${isLogin ? 'Вход' : 'Регистрация'} | Геймификация предприятий`;
     const link = document.querySelector("link[rel~='icon']") || document.createElement('link');
     link.rel = 'icon';
     link.href = '/favicon-g.svg';
     document.head.appendChild(link);
-  }, []);
+  }, [isLogin]);
 
-  // Предупреждение при попытке закрыть страницу
   useEffect(() => {
-    const handleBeforeUnload = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
+    const handleBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
       return '';
     };
-
     window.addEventListener('beforeunload', handleBeforeUnload);
-
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
 
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData({ ...formData, [name]: value });
-    if (errors[name]) {
-      setErrors({ ...errors, [name]: '' });
-    }
+  const handleInputChange = (event) => {
+    const { name, value } = event.target;
+    setFormData((current) => ({ ...current, [name]: value }));
+    setErrors((current) => ({ ...current, [name]: '', submit: '' }));
   };
 
   const validateForm = () => {
-    const newErrors = {};
-    if (!formData.email) {
-      newErrors.email = 'Электронная почта обязательна';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-      newErrors.email = 'Некорректный адрес электронной почты';
-    }
-    if (!formData.password) {
-      newErrors.password = 'Пароль обязателен';
-    } else if (formData.password.length < 6) {
-      newErrors.password = 'Пароль должен содержать не менее 6 символов';
-    }
+    const nextErrors = {};
+    if (!formData.email) nextErrors.email = 'Электронная почта обязательна';
+    else if (!/\S+@\S+\.\S+/.test(formData.email)) nextErrors.email = 'Некорректный адрес электронной почты';
+    if (!formData.password) nextErrors.password = 'Пароль обязателен';
+    else if (formData.password.length < 6) nextErrors.password = 'Пароль должен содержать не менее 6 символов';
+
     if (!isLogin) {
-      if (!formData.firstName.trim()) {
-        newErrors.firstName = 'Имя обязательно';
-      }
-      if (!formData.lastName.trim()) {
-        newErrors.lastName = 'Фамилия обязательна';
-      }
-      if (!formData.confirmPassword) newErrors.confirmPassword = 'Пожалуйста, подтвердите пароль';
-      else if (formData.password !== formData.confirmPassword) {
-        newErrors.confirmPassword = 'Пароли не совпадают';
-      }
+      const username = formData.username.trim();
+      if (!username) nextErrors.username = 'Имя пользователя обязательно';
+      else if (/[A-Z]/.test(username)) nextErrors.username = 'Заглавные буквы недопустимы';
+      else if (!/^[a-z0-9_.@-]+$/.test(username)) nextErrors.username = 'Используйте строчные латинские буквы, цифры и символы _ - . @';
+      if (!formData.firstName.trim()) nextErrors.firstName = 'Имя обязательно';
+      if (!formData.lastName.trim()) nextErrors.lastName = 'Фамилия обязательна';
+      if (!formData.confirmPassword) nextErrors.confirmPassword = 'Подтвердите пароль';
+      else if (formData.password !== formData.confirmPassword) nextErrors.confirmPassword = 'Пароли не совпадают';
     }
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     if (!validateForm()) return;
 
+    setSubmitting(true);
     try {
       const endpoint = isLogin ? '/login' : '/register';
       const payload = isLogin
         ? { email: formData.email.trim(), password: formData.password }
         : {
-            first_name: formData.firstName.trim(),
-            last_name: formData.lastName.trim(),
-            email: formData.email.trim(),
-            password: formData.password
+            first_name: formData.firstName.trim(), last_name: formData.lastName.trim(),
+            username: formData.username.trim(), email: formData.email.trim(), password: formData.password,
           };
-
       const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        // Для статуса 401 при входе показываем сообщение о неверных данных
-        if (response.status === 401 && isLogin) {
-          throw new Error('Неверный email или пароль. Попробуйте снова.');
-        }
-        
+        if (response.status === 401 && isLogin) throw new Error('Неверный email или пароль. Попробуйте снова.');
         let errorMessage = '';
         if (errorData.detail) {
-          if (Array.isArray(errorData.detail)) {
-            // Ошибки валидации Pydantic приходят как массив
-            errorMessage = errorData.detail.map(err => err.msg || err.message || JSON.stringify(err)).join(', ');
-          } else {
-            // HTTPException возвращает строку
-            errorMessage = errorData.detail;
-          }
-        } else if (errorData.message) {
-          errorMessage = errorData.message;
-        } else {
-          errorMessage = `Ошибка HTTP! Статус: ${response.status}`;
-        }
-        
+          errorMessage = Array.isArray(errorData.detail)
+            ? errorData.detail.map((item) => item.msg || item.message || JSON.stringify(item)).join(', ')
+            : errorData.detail;
+        } else if (errorData.message) errorMessage = errorData.message;
+        else errorMessage = `Ошибка HTTP. Статус: ${response.status}`;
         throw new Error(errorMessage);
       }
-      
-      const data = await response.json();
 
+      const data = await response.json();
       if (isLogin) {
-        // При входе получаем токен
         const token = data.access_token || data.token;
         const user = data.user || { email: formData.email };
-
-        if (!token) {
-          throw new Error('Сервер не вернул токен авторизации');
-        }
-
+        if (!token) throw new Error('Сервер не вернул токен авторизации');
         setToken(token, user);
-        navigate('/');
+        navigate(user?.role === 'manager' || user?.role === 'admin' ? '/manager' : '/', { replace: true });
       } else {
-        setErrors({ success: 'Пользователь успешно создан' });
-        setTimeout(() => {
+        setErrors({ success: 'Аккаунт создан. Теперь можно войти.' });
+        window.setTimeout(() => {
           setIsLogin(true);
-          setFormData({ email: formData.email, password: '', confirmPassword: '', firstName: '', lastName: '' });
+          setFormData((current) => ({ ...current, password: '', confirmPassword: '', firstName: '', lastName: '', username: '' }));
           setErrors({});
         }, 2100);
       }
     } catch (error) {
       console.error('Ошибка авторизации:', error);
-      setErrors({ ...errors, submit: error.message || 'Не удалось выполнить операцию' });
+      setErrors((current) => ({ ...current, submit: error.message || 'Не удалось выполнить операцию' }));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const toggleMode = () => {
-    setIsLogin(!isLogin);
-    setFormData({ email: '', password: '', confirmPassword: '', firstName: '', lastName: '' });
+    setIsLogin((current) => !current);
+    setFormData({ email: '', password: '', confirmPassword: '', firstName: '', lastName: '', username: '' });
     setErrors({});
     setShowPassword(false);
     setShowConfirmPassword(false);
   };
 
+  const fieldClass = (name) => `${styles.input} ${errors[name] ? styles.inputError : ''}`;
+
   return (
-    <div className="flex justify-center items-center min-h-screen bg-gradient-to-br from-indigo-500 via-purple-500 to-purple-600 dark:from-indigo-900 dark:via-purple-900 dark:to-purple-950 p-5">
-      <div className="bg-white dark:bg-gray-800 p-8 rounded-xl shadow-2xl w-full max-w-md">
-        <h2 className="text-center mb-6 text-2xl font-semibold text-gray-800 dark:text-gray-100">
-          {isLogin ? 'Вход' : 'Регистрация'}
-        </h2>
-        <form onSubmit={handleSubmit}>
-          <div className="mb-4">
-            <label htmlFor="email" className="block mb-2 text-gray-700 dark:text-gray-300 font-medium">
-              Электронная почта
-            </label>
-            <input
-              type="email"
-              id="email"
-              name="email"
-              value={formData.email}
-              onChange={handleInputChange}
-              className={`w-full px-3 py-3 border rounded-lg text-base bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                errors.email ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-              }`}
-              placeholder="Введите вашу электронную почту"
-            />
-            {errors.email && (
-              <span className="block text-red-500 dark:text-red-400 text-sm mt-1">{errors.email}</span>
+    <main ref={pageRef} className={styles.page}>
+      <div className={styles.ambientOrb} aria-hidden="true" />
+      <section className={styles.brandPanel} aria-label="О платформе">
+        <div className={styles.brandTop}>
+          <BrandMark className={styles.brandMark} />
+          <span>Геймификация предприятий</span>
+        </div>
+        <div className={styles.brandContent}>
+          <h1>Рост команды становится заметным.</h1>
+          <p>Единое пространство для целей, соревнований, обучения и признания результатов.</p>
+        </div>
+        <p className={styles.brandFooter}>Корпоративная платформа развития</p>
+      </section>
+
+      <section className={styles.formPanel} aria-label={isLogin ? 'Вход в систему' : 'Регистрация'}>
+        <button type="button" className={styles.themeButton} onClick={toggleTheme} aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}>
+          {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+        </button>
+
+        <div className={`${styles.formShell} ${!isLogin ? styles.formShellWide : ''}`}>
+          <header className={styles.formHeader}>
+            <h2>{isLogin ? 'С возвращением' : 'Создайте аккаунт'}</h2>
+            <p>{isLogin ? 'Войдите, чтобы продолжить работу.' : 'Заполните данные для доступа к платформе.'}</p>
+          </header>
+
+          <form onSubmit={handleSubmit} noValidate>
+            {!isLogin && (
+              <div className={styles.nameGrid}>
+                <div className={styles.field}>
+                  <label htmlFor="firstName">Имя</label>
+                  <input id="firstName" name="firstName" value={formData.firstName} onChange={handleInputChange} className={fieldClass('firstName')} placeholder="Иван" autoComplete="given-name" aria-invalid={Boolean(errors.firstName)} />
+                  {errors.firstName && <span className={styles.fieldError}>{errors.firstName}</span>}
+                </div>
+                <div className={styles.field}>
+                  <label htmlFor="lastName">Фамилия</label>
+                  <input id="lastName" name="lastName" value={formData.lastName} onChange={handleInputChange} className={fieldClass('lastName')} placeholder="Петров" autoComplete="family-name" aria-invalid={Boolean(errors.lastName)} />
+                  {errors.lastName && <span className={styles.fieldError}>{errors.lastName}</span>}
+                </div>
+              </div>
             )}
-          </div>
 
-          {!isLogin && (
-            <>
-              <div className="mb-4">
-                <label htmlFor="firstName" className="block mb-2 text-gray-700 dark:text-gray-300 font-medium">
-                  Имя
-                </label>
-                <input
-                  type="text"
-                  id="firstName"
-                  name="firstName"
-                  value={formData.firstName}
-                  onChange={handleInputChange}
-                  className={`w-full px-3 py-3 border rounded-lg text-base bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                    errors.firstName ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-                  }`}
-                  placeholder="Введите ваше имя"
-                />
-                {errors.firstName && (
-                  <span className="block text-red-500 text-sm mt-1">{errors.firstName}</span>
-                )}
+            {!isLogin && (
+              <div className={styles.field}>
+                <label htmlFor="username">Имя пользователя</label>
+                <input id="username" name="username" value={formData.username} onChange={handleInputChange} className={fieldClass('username')} placeholder="ivan.petrov" autoComplete="username" aria-invalid={Boolean(errors.username)} />
+                {errors.username ? <span className={styles.fieldError}>{errors.username}</span> : <small>Строчные латинские буквы, цифры и символы _ - . @</small>}
               </div>
-              <div className="mb-4">
-                <label htmlFor="lastName" className="block mb-2 text-gray-700 dark:text-gray-300 font-medium">
-                  Фамилия
-                </label>
-                <input
-                  type="text"
-                  id="lastName"
-                  name="lastName"
-                  value={formData.lastName}
-                  onChange={handleInputChange}
-                  className={`w-full px-3 py-3 border rounded-lg text-base bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                    errors.lastName ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-                  }`}
-                  placeholder="Введите вашу фамилию"
-                />
-                {errors.lastName && (
-                  <span className="block text-red-500 text-sm mt-1">{errors.lastName}</span>
-                )}
-              </div>
-            </>
-          )}
-
-          <div className="mb-4">
-            <label htmlFor="password" className="block mb-2 text-gray-700 dark:text-gray-300 font-medium">
-              Пароль
-            </label>
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                id="password"
-                name="password"
-                value={formData.password}
-                onChange={handleInputChange}
-              className={`w-full px-3 py-3 pr-10 border rounded-lg text-base bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                errors.password ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-              }`}
-                placeholder="Введите ваш пароль"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-700 focus:outline-none"
-                aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
-              >
-                {showPassword ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                  </svg>
-                ) : (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                  </svg>
-                )}
-              </button>
-            </div>
-            {errors.password && (
-              <span className="block text-red-500 text-sm mt-1">{errors.password}</span>
             )}
-          </div>
 
-          {!isLogin && (
-            <div className="mb-4">
-              <label htmlFor="confirmPassword" className="block mb-2 text-gray-700 dark:text-gray-300 font-medium">
-                Подтверждение пароля
-              </label>
-              <div className="relative">
-                <input
-                  type={showConfirmPassword ? "text" : "password"}
-                  id="confirmPassword"
-                  name="confirmPassword"
-                  value={formData.confirmPassword}
-                  onChange={handleInputChange}
-                  className={`w-full px-3 py-3 pr-10 border rounded-lg text-base bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                    errors.confirmPassword
-                      ? "border-red-500"
-                      : "border-gray-300 dark:border-gray-600"
-                  }`}
+            <div className={styles.field}>
+              <label htmlFor="email">Электронная почта</label>
+              <input id="email" type="email" name="email" value={formData.email} onChange={handleInputChange} className={fieldClass('email')} placeholder="name@company.ru" autoComplete="email" aria-invalid={Boolean(errors.email)} />
+              {errors.email && <span className={styles.fieldError}>{errors.email}</span>}
+            </div>
 
-                  placeholder="Подтвердите ваш пароль"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-700 focus:outline-none"
-                  aria-label={showConfirmPassword ? "Скрыть пароль" : "Показать пароль"}
-                >
-                  {showConfirmPassword ? (
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                    </svg>
-                  ) : (
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                    </svg>
-                  )}
-                </button>
+            <div className={styles.field}>
+              <label htmlFor="password">Пароль</label>
+              <div className={styles.passwordField}>
+                <input id="password" type={showPassword ? 'text' : 'password'} name="password" value={formData.password} onChange={handleInputChange} className={fieldClass('password')} placeholder="Не менее 6 символов" autoComplete={isLogin ? 'current-password' : 'new-password'} aria-invalid={Boolean(errors.password)} />
+                <button type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}><EyeIcon hidden={showPassword} /></button>
               </div>
-              {errors.confirmPassword && (
-                <span className="block text-red-500 text-sm mt-1">{errors.confirmPassword}</span>
-              )}
+              {errors.password && <span className={styles.fieldError}>{errors.password}</span>}
             </div>
-          )}
 
-          {errors.success && (
-            <div className="text-center p-2 bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-lg mb-4 text-green-600 dark:text-green-400 text-sm">
-              {errors.success}
-            </div>
-          )}
-          {errors.submit && (
-            <div className="text-center p-2 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg mb-4 text-red-600 dark:text-red-400 text-sm">
-              {errors.submit}
-            </div>
-          )}
-          <button
-            type="submit"
-            className="w-full py-3 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-lg text-base font-medium cursor-pointer transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-          >
-            {isLogin ? 'Войти' : 'Зарегистрироваться'}
-          </button>
-        </form>
+            {!isLogin && (
+              <div className={styles.field}>
+                <label htmlFor="confirmPassword">Подтверждение пароля</label>
+                <div className={styles.passwordField}>
+                  <input id="confirmPassword" type={showConfirmPassword ? 'text' : 'password'} name="confirmPassword" value={formData.confirmPassword} onChange={handleInputChange} className={fieldClass('confirmPassword')} placeholder="Введите пароль ещё раз" autoComplete="new-password" aria-invalid={Boolean(errors.confirmPassword)} />
+                  <button type="button" onClick={() => setShowConfirmPassword((current) => !current)} aria-label={showConfirmPassword ? 'Скрыть пароль' : 'Показать пароль'}><EyeIcon hidden={showConfirmPassword} /></button>
+                </div>
+                {errors.confirmPassword && <span className={styles.fieldError}>{errors.confirmPassword}</span>}
+              </div>
+            )}
 
-        <p className="text-center mt-6 text-gray-600 dark:text-gray-400">
-          {isLogin ? 'Нет аккаунта? ' : 'Уже есть аккаунт? '}
-          <button
-            type="button"
-            onClick={toggleMode}
-            className="bg-transparent border-none text-indigo-600 cursor-pointer font-semibold underline p-0 ml-1 hover:text-purple-600 transition-colors"
-          >
-            {isLogin ? 'Зарегистрироваться' : 'Войти'}
-          </button>
-        </p>
-      </div>
-    </div>
+            {errors.success && <div className={`${styles.notice} ${styles.success}`} role="status"><CheckIcon size={17} />{errors.success}</div>}
+            {errors.submit && <div className={`${styles.notice} ${styles.error}`} role="alert">{errors.submit}</div>}
+
+            <button type="submit" className={styles.submitButton} disabled={submitting}>
+              {submitting ? <><span className={styles.spinner} />Подождите</> : isLogin ? 'Войти в систему' : 'Создать аккаунт'}
+            </button>
+          </form>
+
+          <p className={styles.modeSwitch}>
+            {isLogin ? 'Нет аккаунта?' : 'Уже есть аккаунт?'}
+            <button type="button" onClick={toggleMode}>{isLogin ? 'Зарегистрироваться' : 'Войти'}</button>
+          </p>
+        </div>
+      </section>
+    </main>
   );
 };
-
 
 export default AuthPage;

@@ -1,0 +1,12 @@
+FROM node:20-alpine
+
+WORKDIR /app/frontend
+
+COPY package*.json ./
+RUN npm ci
+
+COPY index.html vite.config.js tsconfig.json tailwind.config.js postcss.config.js ./
+COPY public ./public
+COPY src ./src
+
+CMD ["npm", "run", "build:watch"]

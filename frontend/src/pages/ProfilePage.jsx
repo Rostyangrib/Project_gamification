@@ -1,21 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useApi } from '../api/client.js';
+import { AlertTriangleIcon, CheckIcon, ChevronIcon } from '../components/DashboardIcons.jsx';
+import styles from '../styles/ProfilePage.module.css';
+
+const roleLabels = {
+  user: 'Сотрудник',
+  manager: 'Менеджер',
+  admin: 'Администратор',
+  guest: 'Гость',
+};
 
 const ProfilePage = () => {
   const { isAuthenticated, user, updateUser } = useAuth();
   const api = useApi();
   const navigate = useNavigate();
-
   const [form, setForm] = useState({
     email: user?.email || '',
     password: '',
-    confirmPassword: ''
+    confirmPassword: '',
   });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
+
+  const displayName = useMemo(() => (
+    [user?.first_name, user?.last_name].filter(Boolean).join(' ')
+      || user?.username
+      || 'Пользователь'
+  ), [user]);
+  const initials = useMemo(() => (
+    [user?.first_name, user?.last_name]
+      .filter(Boolean)
+      .map((part) => part[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase()
+      || displayName.slice(0, 2).toUpperCase()
+  ), [displayName, user]);
 
   useEffect(() => {
     document.title = 'Профиль | Геймификация предприятий';
@@ -31,14 +54,15 @@ const ProfilePage = () => {
     }
   }, [isAuthenticated, user, navigate]);
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
+  const handleChange = (event) => {
+    const { name, value } = event.target;
     setForm((prev) => ({ ...prev, [name]: value }));
-    setErrors((prev) => ({ ...prev, [name]: '' }));
+    setErrors((prev) => ({ ...prev, [name]: '', submit: '' }));
+    setSuccess('');
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     setSuccess('');
 
     const nextErrors = {};
@@ -71,96 +95,121 @@ const ProfilePage = () => {
       setSuccess('Данные профиля обновлены');
       setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
     } catch (err) {
-      setErrors((prev) => ({ ...prev, submit: err.message || 'Ошибка обновления профиля' }));
+      setErrors((prev) => ({ ...prev, submit: err.message || 'Не удалось обновить профиль' }));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="flex justify-center items-center min-h-screen bg-gray-50 dark:bg-gray-900 px-4 py-10">
-      <div className="bg-white dark:bg-gray-800 p-8 rounded-xl shadow-lg w-full max-w-lg">
-        <h2 className="text-2xl font-semibold mb-6 text-gray-800 dark:text-gray-100 text-center">
-          Профиль
-        </h2>
+    <main className={styles.page}>
+      <div className={styles.shell}>
+        <button type="button" onClick={() => navigate(-1)} className={styles.backButton}>
+          <ChevronIcon direction="left" size={17} />
+          Назад
+        </button>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <header className={styles.pageHeader}>
           <div>
-            <label className="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">
-              Электронная почта
-            </label>
-            <input
-              type="email"
-              name="email"
-              value={form.email}
-              onChange={handleChange}
-              className={`w-full px-3 py-3 border rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                errors.email ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-              }`}
-              placeholder="you@example.com"
-            />
-            {errors.email && <p className="text-red-500 text-sm mt-1">{errors.email}</p>}
+            <h1 className="platform-page-title">Личный профиль</h1>
           </div>
+        </header>
 
-          <div>
-            <label className="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">
-              Новый пароль (необязательно)
-            </label>
-            <input
-              type="password"
-              name="password"
-              value={form.password}
-              onChange={handleChange}
-              className={`w-full px-3 py-3 border rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                errors.password ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-              }`}
-              placeholder="Введите новый пароль"
-            />
-            {errors.password && <p className="text-red-500 text-sm mt-1">{errors.password}</p>}
-          </div>
-
-          <div>
-            <label className="block mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">
-              Подтверждение пароля
-            </label>
-            <input
-              type="password"
-              name="confirmPassword"
-              value={form.confirmPassword}
-              onChange={handleChange}
-              className={`w-full px-3 py-3 border rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent ${
-                errors.confirmPassword ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
-              }`}
-              placeholder="Повторите пароль"
-            />
-            {errors.confirmPassword && (
-              <p className="text-red-500 text-sm mt-1">{errors.confirmPassword}</p>
-            )}
-          </div>
-
-          {errors.submit && (
-            <div className="text-red-600 dark:text-red-400 text-sm bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded px-3 py-2">
-              {errors.submit}
+        <div className={styles.profileGrid}>
+          <aside className={styles.identityPanel} aria-label="Информация о пользователе">
+            <div className={styles.identityGlow} />
+            <div className={styles.avatar} aria-hidden="true">{initials}</div>
+            <div className={styles.identityCopy}>
+              <h2>{displayName}</h2>
+              <p>{user?.email || 'Email не указан'}</p>
+              <span className={styles.roleBadge}>{roleLabels[user?.role] || user?.role || 'Сотрудник'}</span>
             </div>
-          )}
-          {success && (
-            <div className="text-green-600 dark:text-green-400 text-sm bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded px-3 py-2">
-              {success}
-            </div>
-          )}
+          </aside>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {loading ? 'Сохранение...' : 'Сохранить изменения'}
-          </button>
-        </form>
+          <section className={styles.formPanel} aria-labelledby="profile-form-title">
+            <div className={styles.formHeading}>
+              <div>
+                <h2 id="profile-form-title">Данные для входа</h2>
+                <p>Оставьте поля пароля пустыми, если не хотите его менять.</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmit} noValidate>
+              <div className={styles.fieldGroup}>
+                <label htmlFor="profile-email">Электронная почта</label>
+                <input
+                  id="profile-email"
+                  type="email"
+                  name="email"
+                  value={form.email}
+                  onChange={handleChange}
+                  className={errors.email ? styles.inputError : ''}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  aria-invalid={Boolean(errors.email)}
+                  aria-describedby={errors.email ? 'profile-email-error' : undefined}
+                />
+                {errors.email && <p id="profile-email-error" className={styles.errorText}>{errors.email}</p>}
+              </div>
+
+              <div className={styles.passwordGrid}>
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="profile-password">Новый пароль</label>
+                  <input
+                    id="profile-password"
+                    type="password"
+                    name="password"
+                    value={form.password}
+                    onChange={handleChange}
+                    className={errors.password ? styles.inputError : ''}
+                    placeholder="Не менее 6 символов"
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={errors.password ? 'profile-password-error' : undefined}
+                  />
+                  {errors.password && <p id="profile-password-error" className={styles.errorText}>{errors.password}</p>}
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="profile-confirm-password">Повторите пароль</label>
+                  <input
+                    id="profile-confirm-password"
+                    type="password"
+                    name="confirmPassword"
+                    value={form.confirmPassword}
+                    onChange={handleChange}
+                    className={errors.confirmPassword ? styles.inputError : ''}
+                    placeholder="Введите пароль ещё раз"
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(errors.confirmPassword)}
+                    aria-describedby={errors.confirmPassword ? 'profile-confirm-error' : undefined}
+                  />
+                  {errors.confirmPassword && <p id="profile-confirm-error" className={styles.errorText}>{errors.confirmPassword}</p>}
+                </div>
+              </div>
+
+              {errors.submit && (
+                <div className={`${styles.statusMessage} ${styles.statusError}`} role="alert">
+                  <AlertTriangleIcon size={18} /><span>{errors.submit}</span>
+                </div>
+              )}
+              {success && (
+                <div className={`${styles.statusMessage} ${styles.statusSuccess}`} role="status">
+                  <CheckIcon size={18} /><span>{success}</span>
+                </div>
+              )}
+
+              <div className={styles.formActions}>
+                <button type="submit" disabled={loading}>
+                  {loading ? <><span className={styles.spinner} />Сохранение</> : 'Сохранить изменения'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       </div>
-    </div>
+    </main>
   );
 };
 
 export default ProfilePage;
-

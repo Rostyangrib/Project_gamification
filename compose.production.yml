@@ -1,0 +1,150 @@
+x-platform-environment: &platform-environment
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_USER: ${POSTGRES_USER}
+  DB_PASSWORD: ${POSTGRES_PASSWORD}
+  DB_NAME: ${POSTGRES_DB}
+  DB_NAME_TEST: tests
+  TESTING: "false"
+  SECRET_KEY: ${SECRET_KEY}
+  JWT_SECRET: ${SECRET_KEY}
+  ALGORITHM: HS256
+  JWT_ALGORITHM: HS256
+  ACCESS_TOKEN_EXPIRE_MINUTES: "480"
+  JWT_EXPIRE_MINUTES: "480"
+  CORS_ORIGINS: ${PLATFORM_URL:-http://localhost:8080}
+  MOODLE_URL: ${MOODLE_URL:-}
+  MOODLE_TOKEN: ${MOODLE_TOKEN:-}
+  TASK_CREATION_MODE: ${TASK_CREATION_MODE:-direct}
+  DIRECT_TASK_POINTS: "10"
+  YC_MAIL_FUNCTION_URL: ${YC_MAIL_FUNCTION_URL:-}
+  GRAFANA_INFINITY_KEY: ${GRAFANA_INFINITY_KEY}
+services:
+  db:
+    build:
+      context: .
+      dockerfile: Dockerfile.db.production
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      TZ: Asia/Irkutsk
+      PGTZ: Asia/Irkutsk
+    command: ["postgres", "-c", "shared_preload_libraries=pg_cron", "-c", "cron.database_name=${POSTGRES_DB}"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    mem_limit: 768m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  ollama:
+    image: ollama/ollama@sha256:0e59999e0e8f9fd4e704bd788a89b7e4cad399367fb1365f8c102ac662288761
+    volumes: ["ollama_data:/root/.ollama"]
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_KEEP_ALIVE: 5m
+    mem_limit: 10g
+    cpus: 4.0
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  mcp:
+    build: ./mcp
+    image: game-industry-mcp:stop-20261123
+    pull_policy: never
+    environment:
+      OLLAMA_MODEL: gemma4:e2b
+      OLLAMA_HOST: http://ollama:11434
+      MAX_AGENT_STEPS: "5"
+      OLLAMA_NUM_THREADS: "4"
+      OLLAMA_KEEP_ALIVE: 30m
+      MCP_INTERNAL_TOKEN: ${MCP_INTERNAL_TOKEN:?Set MCP_INTERNAL_TOKEN in shared/.env}
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  web:
+    build: .
+    image: game-industry-web:server-snapshot-20261124
+    pull_policy: never
+    command: ["python", "/app/production-start.py"]
+    environment:
+      <<: *platform-environment
+      YANDEX_API_KEY: ${YANDEX_API_KEY:-}
+      YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:-}
+      TASK_EVALUATION_MODE: ${TASK_EVALUATION_MODE:-}
+      INIT_DB: "true"
+      RESET_DB_ON_START: "false"
+      MCP_SERVICE_URL: http://mcp:8000
+      MCP_INTERNAL_TOKEN: ${MCP_INTERNAL_TOKEN:?Set MCP_INTERNAL_TOKEN in shared/.env}
+      MCP_REQUEST_TIMEOUT: "900"
+    ports: ["127.0.0.1:8080:8000"]
+    volumes:
+      - ./shared/backend_data:/app/backend_data
+      - ./production-start.py:/app/production-start.py:ro
+    mem_limit: 1536m
+    cpus: 2.0
+    depends_on:
+      db: {condition: service_healthy}
+      mcp: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/api/health').raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+  moodle-sync:
+    profiles: [moodle]
+    image: game-industry-web:server-snapshot-20261124
+    pull_policy: never
+    command: ["python", "moodle_sync_worker.py"]
+    environment:
+      <<: *platform-environment
+      MOODLE_SYNC_INTERVAL_SECONDS: "3600"
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      web: {condition: service_healthy}
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GRAFANA_INFINITY_KEY: ${GRAFANA_INFINITY_KEY}
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_INSTALL_PLUGINS: yesoreyeram-infinity-datasource
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_SERVER_ROOT_URL: ${PLATFORM_URL:-http://localhost:8080}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+    ports: ["127.0.0.1:3001:3000"]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      web: {condition: service_healthy}
+    restart: unless-stopped
+networks:
+  default:
+    external: true
+    name: game-industry_default
+volumes:
+  pgdata:
+  grafana_data:
+  ollama_data:

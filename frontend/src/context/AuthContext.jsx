@@ -42,6 +42,10 @@ export const AuthProvider = ({ children }) => {
 
   // Выход
   const logout = () => {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include'
+    }).catch(() => undefined);
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_user');
     setAuthState({
