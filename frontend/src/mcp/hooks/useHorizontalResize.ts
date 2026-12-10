@@ -7,6 +7,26 @@ interface UseHorizontalResizeOptions {
   storageKey?: string
 }
 
+function safeReadNumber(key: string | undefined, fallback: number): number {
+  if (!key) return fallback
+  try {
+    const saved = localStorage.getItem(key)
+    const parsed = saved ? Number(saved) : fallback
+    return Number.isFinite(parsed) ? parsed : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function safeWriteNumber(key: string | undefined, value: number): void {
+  if (!key) return
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    /* storage is optional */
+  }
+}
+
 export function useHorizontalResize({
   defaultWidth,
   minWidth,
@@ -16,12 +36,7 @@ export function useHorizontalResize({
   const containerRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(defaultWidth)
 
-  const [width, setWidth] = useState(() => {
-    if (!storageKey) return defaultWidth
-    const saved = localStorage.getItem(storageKey)
-    const parsed = saved ? Number(saved) : defaultWidth
-    return Number.isFinite(parsed) ? parsed : defaultWidth
-  })
+  const [width, setWidth] = useState(() => safeReadNumber(storageKey, defaultWidth))
   const [isResizing, setIsResizing] = useState(false)
 
   widthRef.current = width
@@ -36,7 +51,7 @@ export function useHorizontalResize({
     setWidth((current) => {
       const next = Math.min(dynamicMax, Math.max(minWidth, current + delta))
       widthRef.current = next
-      if (storageKey) localStorage.setItem(storageKey, String(next))
+      safeWriteNumber(storageKey, next)
       return next
     })
   }, [maxWidth, minWidth, storageKey])
@@ -66,24 +81,24 @@ export function useHorizontalResize({
       setWidth(nextWidth)
     }
 
-    const onMouseUp = () => {
+    const stopResize = () => {
       setIsResizing(false)
-      if (storageKey) {
-        localStorage.setItem(storageKey, String(widthRef.current))
-      }
+      safeWriteNumber(storageKey, widthRef.current)
     }
 
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
 
     window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('mouseup', stopResize)
+    window.addEventListener('blur', stopResize)
 
     return () => {
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
       window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('mouseup', stopResize)
+      window.removeEventListener('blur', stopResize)
     }
   }, [isResizing, maxWidth, minWidth, storageKey])
 

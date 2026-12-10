@@ -14,8 +14,10 @@ test('local date parsing preserves naive backend calendar dates', () => {
 });
 
 test('competition selection filters related tasks', () => {
-  const tasks = [{ id: 1, competition_id: 2 }, { id: 2, competition_id: 3 }];
+  const tasks = [{ id: 1, competition_id: 2 }, { id: 2, competition_id: 3 }, { id: 3, competition_id: null }];
   assert.deepEqual(filterCompetitionTasks(tasks, '2'), [tasks[0]]);
+  assert.deepEqual(filterCompetitionTasks(tasks, ''), []);
+  assert.deepEqual(filterCompetitionTasks(tasks, null), []);
 });
 
 test('competition progress and states handle boundaries', () => {

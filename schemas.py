@@ -44,13 +44,6 @@ class UserLeaderboard(BaseModel):
     score: int
     role: Optional[str] = 'user'
 
-class AllUsersResponse(BaseModel):
-    users: List[UserLeaderboard]
-
-class UserCompetitionAssign(BaseModel):
-    competition_id: Optional[int] = None
-
-
 class MoodleCourseResponse(BaseModel):
     id: int
     fullname: str
@@ -77,7 +70,7 @@ class UserUpdate(BaseModel):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     email: Optional[EmailStr] = None
-    password: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=6, max_length=72)
     role: Optional[str] = None
 
 class TaskStatusCreate(BaseModel):
@@ -144,7 +137,7 @@ class TaskResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     competition_id: Optional[int] = None
-    tags: Optional[List[TagResponse]] = []
+    tags: List[TagResponse] = Field(default_factory=list)
 
 class RewardTypeCreate(BaseModel):
     code: str
@@ -209,10 +202,6 @@ class Token(BaseModel):
     access_token: str
     token_type: str
     user: Optional[dict] = None
-
-class TokenData(BaseModel):
-    user_id: Optional[str] = None
-    role: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: EmailStr

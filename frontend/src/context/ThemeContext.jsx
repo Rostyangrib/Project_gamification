@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 
 const ThemeContext = createContext();
 
@@ -10,49 +10,45 @@ export const useTheme = () => {
   return context;
 };
 
-export const ThemeProvider = ({ children }) => {
-  // Определяем системную тему
-  const getSystemTheme = () => {
-    if (typeof window !== 'undefined' && window.matchMedia) {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    return 'light';
-  };
+const getSystemTheme = () => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+};
 
-  // Загружаем сохранённую тему или используем системную
-  const [theme, setTheme] = useState(() => {
+export const ThemeProvider = ({ children }) => {
+  const [hasExplicitPreference, setHasExplicitPreference] = useState(() => {
     const saved = localStorage.getItem('theme');
-    if (saved === 'light' || saved === 'dark') {
-      return saved;
-    }
-    return getSystemTheme();
+    return saved === 'light' || saved === 'dark';
   });
 
-  // Применяем тему к документу
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem('theme');
+    return saved === 'light' || saved === 'dark' ? saved : getSystemTheme();
+  });
+
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    root.classList.toggle('dark', theme === 'dark');
+    if (hasExplicitPreference) {
+      localStorage.setItem('theme', theme);
     }
-    localStorage.setItem('theme', theme);
-  }, [theme]);
+  }, [theme, hasExplicitPreference]);
 
-  // Слушаем изменения системной темы при первой загрузке
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.matchMedia) {
-      const saved = localStorage.getItem('theme');
-      // Если тема не была сохранена, используем системную
-      if (!saved) {
-        const systemTheme = getSystemTheme();
-        setTheme(systemTheme);
-      }
+    if (hasExplicitPreference || typeof window === 'undefined' || !window.matchMedia) {
+      return undefined;
     }
-  }, []);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (event) => setTheme(event.matches ? 'dark' : 'light');
+    mq.addEventListener?.('change', handleChange);
+    return () => mq.removeEventListener?.('change', handleChange);
+  }, [hasExplicitPreference]);
 
   const toggleTheme = () => {
-    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
+    setHasExplicitPreference(true);
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
   return (
@@ -61,4 +57,3 @@ export const ThemeProvider = ({ children }) => {
     </ThemeContext.Provider>
   );
 };
-

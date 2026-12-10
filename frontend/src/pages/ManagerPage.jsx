@@ -191,12 +191,14 @@ export default function ManagerPage() {
   const periodFilter = params.get('period') || 'all';
   const page = Math.max(1, Number(params.get('page')) || 1);
 
-  const setParam = (key, value) => {
-    const next = new URLSearchParams(params);
-    if (!value || value === 'all') next.delete(key);
-    else next.set(key, value);
-    if (key !== 'page') next.delete('page');
-    setParams(next, { replace: true });
+  const setParam = (key, value, { resetPage = true } = {}) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (!value || value === 'all') next.delete(key);
+      else next.set(key, value);
+      if (resetPage && key !== 'page') next.delete('page');
+      return next;
+    }, { replace: true });
   };
 
   const loadDashboard = async (quiet = false) => {
@@ -229,7 +231,9 @@ export default function ManagerPage() {
   }, [isAuthenticated, user?.role]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setParam('q', query.trim()), 300);
+    const trimmed = query.trim();
+    if (trimmed === (params.get('q') || '')) return undefined;
+    const timer = setTimeout(() => setParam('q', trimmed), 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
@@ -285,7 +289,7 @@ export default function ManagerPage() {
   const toggleRow = (competitionId) => {
     const next = expandedId === competitionId ? null : competitionId;
     setExpandedId(next);
-    setParam('competition', next ? String(next) : '');
+    setParam('competition', next ? String(next) : '', { resetPage: false });
     if (next) setActiveTabs((current) => ({ ...current, [next]: current[next] || 'overview' }));
   };
 
@@ -403,8 +407,11 @@ export default function ManagerPage() {
         await api.post('/participants', { competition_id: competitionId, user_id: userId });
         toast.success('Участник добавлен');
       }
-      await loadDetail(competitionId, 'participants', true);
-      await loadDashboard(true);
+      await Promise.all([
+        loadDetail(competitionId, 'participants', true),
+        details.leaderboard?.[competitionId] ? loadDetail(competitionId, 'leaderboard', true) : Promise.resolve(),
+        loadDashboard(true),
+      ]);
     } catch (err) {
       toast.error(err.message || 'Не удалось изменить состав участников');
     } finally {
@@ -419,6 +426,7 @@ export default function ManagerPage() {
       await Promise.all([
         loadDetail(competitionId, 'pending', true),
         loadDetail(competitionId, 'tasks', true),
+        details.leaderboard?.[competitionId] ? loadDetail(competitionId, 'leaderboard', true) : Promise.resolve(),
         loadDashboard(true),
       ]);
       toast.success('Задача подтверждена, баллы начислены');
@@ -439,6 +447,7 @@ export default function ManagerPage() {
       await Promise.all([
         loadDetail(competitionId, 'pending', true),
         loadDetail(competitionId, 'tasks', true),
+        details.leaderboard?.[competitionId] ? loadDetail(competitionId, 'leaderboard', true) : Promise.resolve(),
         loadDashboard(true),
       ]);
       toast.success('Задача удалена');
@@ -1347,7 +1356,18 @@ function CompetitionForm({
                   <input
                     type="checkbox"
                     checked={selectedUsers.includes(item.id)}
-                    onChange={() => setSelectedUsers(toggle(selectedUsers, item.id))}
+                    onChange={() => {
+                      const nextUsers = toggle(selectedUsers, item.id);
+                      setSelectedUsers(nextUsers);
+                      if (!nextUsers.includes(item.id)) {
+                        setTasks((prevTasks) =>
+                          prevTasks.map((t) => ({
+                            ...t,
+                            user_ids: t.user_ids.filter((uid) => uid !== item.id),
+                          }))
+                        );
+                      }
+                    }}
                   />
                   <span>
                     <strong>

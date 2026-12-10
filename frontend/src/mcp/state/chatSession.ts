@@ -1,4 +1,4 @@
-export interface ChatMessage { id: number; role: 'user' | 'assistant' | 'error'; content: string; createdAt: number; toolsUsed?: string[]; result?: unknown }
+export interface ChatMessage { id: number; role: 'user' | 'assistant' | 'error'; content: string; createdAt: number; toolsUsed?: string[]; result?: unknown; prompt?: string }
 export interface DashboardState { result: unknown; toolsUsed: string[]; updatedAt: number; prompt: string }
 export interface Conversation { input: string; messages: ChatMessage[]; dashboard: DashboardState | null; isSending: boolean; activeMobilePane: 'chat' | 'results' }
 interface ChatResponse { result: unknown; toolsUsed: string[]; summary: string }
@@ -36,7 +36,7 @@ export function createChatSession(execute: ExecutePrompt, initialServiceId = '')
         const data = await execute(serviceId, text, controller.signal)
         if (controller.signal.aborted) return
         patch(serviceId, { dashboard: { result: data.result, toolsUsed: data.toolsUsed, updatedAt: Date.now(), prompt: text }, activeMobilePane: 'results' })
-        append(serviceId, { role: 'assistant', content: data.summary, toolsUsed: data.toolsUsed, result: data.result })
+        append(serviceId, { role: 'assistant', content: data.summary, toolsUsed: data.toolsUsed, result: data.result, prompt: text })
       } catch {
         if (controller.signal.aborted) return
         append(serviceId, { role: 'error', content: 'Ошибка выполнения запроса. Повторите попытку.' }, {

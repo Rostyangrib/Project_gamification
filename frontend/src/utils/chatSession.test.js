@@ -15,6 +15,7 @@ test('history, dashboard and draft survive page subscribers leaving and returnin
   const returnToPage = session.subscribe(() => {})
   assert.equal(session.getSnapshot(), before)
   assert.deepEqual(session.getConversation('1').messages.map((item) => item.role), ['user', 'assistant'])
+  assert.equal(session.getConversation('1').messages[1].prompt, 'Покажи курсы')
   assert.equal(session.getConversation('1').input, 'Следующий вопрос')
   assert.deepEqual(session.getConversation('1').dashboard.result, response.result)
   returnToPage()

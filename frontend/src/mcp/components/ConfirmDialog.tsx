@@ -33,11 +33,11 @@ export default function ConfirmDialog({
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-confirm-dialog-root="">
       <button
         type="button"
         aria-label="Закрыть"
-        className="absolute inset-0 bg-slate-900/40 backdrop-blur-xs"
+        className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
         style={{
           animation: 'confirmBackdropFade 160ms cubic-bezier(0.23, 1, 0.32, 1) forwards',
         }}
@@ -47,7 +47,7 @@ export default function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
-        className="relative w-full max-w-md rounded-2xl border border-gray-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-850 p-6 shadow-2xl backdrop-blur-md"
+        className="relative w-full max-w-md rounded-2xl border border-gray-200/80 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 p-6 shadow-2xl backdrop-blur-md"
         style={{
           transformOrigin: 'center',
           animation: 'dialogPopIn 180ms cubic-bezier(0.23, 1, 0.32, 1) forwards',
@@ -82,25 +82,16 @@ export default function ConfirmDialog({
       </div>
       <style>{`
         @keyframes confirmBackdropFade {
-          from {
-            opacity: 0;
-          }
-          to {
-            opacity: 1;
-          }
+          from { opacity: 0; }
+          to { opacity: 1; }
         }
         @keyframes dialogPopIn {
-          0% {
-            opacity: 0;
-            transform: scale(0.95);
-          }
-          100% {
-            opacity: 1;
-            transform: scale(1);
-          }
+          0% { opacity: 0; transform: scale(0.95); }
+          100% { opacity: 1; transform: scale(1); }
         }
         @media (prefers-reduced-motion: reduce) {
-          [role="dialog"], button {
+          [data-confirm-dialog-root] [role="dialog"],
+          [data-confirm-dialog-root] button {
             animation: none !important;
             transition: none !important;
             transform: none !important;

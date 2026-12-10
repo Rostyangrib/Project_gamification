@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useGSAP } from '@gsap/react';
 import gsap from 'gsap';
+import { API_BASE_URL } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { BrandMark, CheckIcon, MoonIcon, SunIcon } from '../components/DashboardIcons.jsx';
@@ -22,6 +23,7 @@ const AuthPage = () => {
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const pageRef = useRef(null);
+  const redirectTimerRef = useRef(null);
   const [isLogin, setIsLogin] = useState(true);
   const [formData, setFormData] = useState({
     email: '', password: '', confirmPassword: '', firstName: '', lastName: '', username: '',
@@ -40,20 +42,12 @@ const AuthPage = () => {
 
   useEffect(() => {
     document.title = `${isLogin ? 'Вход' : 'Регистрация'} | Геймификация предприятий`;
-    const link = document.querySelector("link[rel~='icon']") || document.createElement('link');
-    link.rel = 'icon';
-    link.href = '/favicon-g.svg';
-    document.head.appendChild(link);
   }, [isLogin]);
 
-  useEffect(() => {
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = '';
-      return '';
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  useEffect(() => () => {
+    if (redirectTimerRef.current) {
+      window.clearTimeout(redirectTimerRef.current);
+    }
   }, []);
 
   const handleInputChange = (event) => {
@@ -90,7 +84,7 @@ const AuthPage = () => {
 
     setSubmitting(true);
     try {
-      const endpoint = isLogin ? '/login' : '/register';
+      const endpoint = `${API_BASE_URL}${isLogin ? '/login' : '/register'}`;
       const payload = isLogin
         ? { email: formData.email.trim(), password: formData.password }
         : {
@@ -105,7 +99,9 @@ const AuthPage = () => {
         const errorData = await response.json().catch(() => ({}));
         if (response.status === 401 && isLogin) throw new Error('Неверный email или пароль. Попробуйте снова.');
         let errorMessage = '';
-        if (errorData.detail) {
+        if (typeof errorData.reason === 'string' && errorData.reason.trim()) {
+          errorMessage = errorData.detail ? `${errorData.detail}: ${errorData.reason}` : errorData.reason;
+        } else if (errorData.detail) {
           errorMessage = Array.isArray(errorData.detail)
             ? errorData.detail.map((item) => item.msg || item.message || JSON.stringify(item)).join(', ')
             : errorData.detail;
@@ -123,7 +119,7 @@ const AuthPage = () => {
         navigate(user?.role === 'manager' || user?.role === 'admin' ? '/manager' : '/', { replace: true });
       } else {
         setErrors({ success: 'Аккаунт создан. Теперь можно войти.' });
-        window.setTimeout(() => {
+        redirectTimerRef.current = window.setTimeout(() => {
           setIsLogin(true);
           setFormData((current) => ({ ...current, password: '', confirmPassword: '', firstName: '', lastName: '', username: '' }));
           setErrors({});
@@ -138,6 +134,10 @@ const AuthPage = () => {
   };
 
   const toggleMode = () => {
+    if (redirectTimerRef.current) {
+      window.clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
     setIsLogin((current) => !current);
     setFormData({ email: '', password: '', confirmPassword: '', firstName: '', lastName: '', username: '' });
     setErrors({});

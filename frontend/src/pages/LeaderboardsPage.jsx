@@ -124,6 +124,7 @@ export default function LeaderboardsPage() {
   const [competitionId, setCompetitionId] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [taskStatuses, setTaskStatuses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [error, setError] = useState('');
@@ -172,10 +173,11 @@ export default function LeaderboardsPage() {
           ? api.get('/competitions').catch(() => api.get('/users/me/competitions'))
           : api.get('/users/me/competitions');
 
-        const [me, competitionsList, taskData] = await Promise.all([
+        const [me, competitionsList, taskData, statusesData] = await Promise.all([
           api.get('/users/me').catch(() => null),
           compPromise,
           api.get('/tasks').catch(() => []),
+          api.get('/task-statuses').catch(() => []),
         ]);
 
         if (!active) return;
@@ -183,11 +185,15 @@ export default function LeaderboardsPage() {
         const normalizedCompetitions = Array.isArray(competitionsList) ? competitionsList : [];
         setCompetitions(normalizedCompetitions);
         setTasks(Array.isArray(taskData) ? taskData : []);
+        setTaskStatuses(Array.isArray(statusesData) ? statusesData : []);
 
         const requestedCompetitionId = Number(searchParams.get('competitionId'));
+        const meCompValid =
+          me?.current_competition_id &&
+          normalizedCompetitions.some((item) => item.id === me.current_competition_id);
         const resolvedCompId =
           (normalizedCompetitions.some((item) => item.id === requestedCompetitionId) && requestedCompetitionId) ||
-          me?.current_competition_id ||
+          (meCompValid ? me.current_competition_id : null) ||
           (normalizedCompetitions.length > 0 ? normalizedCompetitions[0].id : null);
 
         setCompetitionId(resolvedCompId);
@@ -231,6 +237,7 @@ export default function LeaderboardsPage() {
             first_name: u.first_name || '',
             last_name: u.last_name || '',
             score: Number(u.score) || 0,
+            role: u.role || 'user',
             department: u.department || null,
           }))
           .sort((a, b) => b.score - a.score)
@@ -289,14 +296,18 @@ export default function LeaderboardsPage() {
     return filteredUsers.slice(start, start + PAGE_SIZE);
   }, [filteredUsers, safePage]);
 
+  const isCurrentUserEntry = (entry) => {
+    if (!user || !entry) return false;
+    if (entry.user_id != null && user.id != null) {
+      return Number(entry.user_id) === Number(user.id);
+    }
+    return entry.first_name === user.first_name && entry.last_name === user.last_name;
+  };
+
   // Метрики текущего пользователя
   const myIndex = useMemo(() => {
     if (!user || leaderboard.length === 0) return -1;
-    return leaderboard.findIndex(
-      (u) =>
-        (u.user_id && user.id && Number(u.user_id) === Number(user.id)) ||
-        (u.first_name === user.first_name && u.last_name === user.last_name)
-    );
+    return leaderboard.findIndex((u) => isCurrentUserEntry(u));
   }, [user, leaderboard]);
 
   const myRank = myIndex >= 0 ? myIndex + 1 : null;
@@ -304,13 +315,21 @@ export default function LeaderboardsPage() {
   const leaderScore = leaderboard[0]?.score || 0;
   const pointsToLeader = myRank === 1 ? 0 : Math.max(0, leaderScore - myPoints);
 
+  const doneStatusId = useMemo(
+    () => taskStatuses.find((s) => String(s.code || '').toLowerCase() === 'done')?.id ?? null,
+    [taskStatuses]
+  );
+
   const competitionTasks = useMemo(
     () => filterCompetitionTasks(tasks, competitionId),
     [tasks, competitionId]
   );
   const completedTasksCount = useMemo(
-    () => competitionTasks.filter((t) => t.status_id === 3 || t.completed).length,
-    [competitionTasks]
+    () =>
+      competitionTasks.filter((t) =>
+        doneStatusId != null ? Number(t.status_id) === Number(doneStatusId) : Boolean(t.completed_at)
+      ).length,
+    [competitionTasks, doneStatusId]
   );
 
   const myDisplayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || 'Пользователь';
@@ -555,12 +574,9 @@ export default function LeaderboardsPage() {
             </div>
           ) : (
             <div className={styles.listContainer} role="table" aria-label="Турнирная таблица участников">
-              {visibleUsers.map((u, idx) => {
+              {visibleUsers.map((u) => {
                 const rank = u.rank || 1;
-                const isMe =
-                  user &&
-                  ((u.user_id && user.id && Number(u.user_id) === Number(user.id)) ||
-                    (u.first_name === user.first_name && u.last_name === user.last_name));
+                const isMe = isCurrentUserEntry(u);
 
                 const isGold = rank === 1;
                 const isSilver = rank === 2;
@@ -602,7 +618,6 @@ export default function LeaderboardsPage() {
                     key={u.id || `${u.first_name}-${u.last_name}-${rank}`}
                     className={rowClass}
                     role="row"
-                    style={{ animationDelay: `${Math.min(idx * 28, 220)}ms` }}
                   >
                     <div className={styles.participantInfo}>
                       {/* Номер ранга 1, 2, 3 в цветном кружке или нейтральное число */}
@@ -749,10 +764,10 @@ export default function LeaderboardsPage() {
               <div className={styles.tileValue}>
                 {myRank === 1
                   ? 'Лидер'
-                  : myRank != null && leaderScore > myPoints
+                  : myRank != null
                   ? numberFormatter.format(pointsToLeader)
                   : '–'}{' '}
-                {myRank != null && myRank !== 1 && leaderScore > myPoints && <small>бал.</small>}
+                {myRank != null && myRank !== 1 && <small>бал.</small>}
               </div>
             </div>
           </div>

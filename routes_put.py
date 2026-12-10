@@ -1,38 +1,61 @@
+from datetime import datetime, timezone
 import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from datetime import datetime
 
-from db import get_db
-from database import TaskStatus, TaskStatusHistory, Tag, Task, TaskTag, RewardType, Reward, User, Competition, Participant, TaskReview
-from schemas import (
-    TaskStatusUpdate, TaskStatusResponse,
-    TagUpdate, TagResponse,
-    TaskUpdate, TaskResponse,
-    RewardTypeUpdate, RewardTypeResponse,
-    RewardUpdate, RewardResponse,
-    UserUpdate, UserResponse, CompetitionResponse, CompetitionUpdate,
-    UserCompetitionAssign, ParticipantUpdate, ParticipantResponse
-)
-from dependencies import get_current_user, require_admin, require_manager
 from auth import get_password_hash
+from database import (
+    Competition,
+    Participant,
+    Reward,
+    RewardType,
+    Tag,
+    Task,
+    TaskReview,
+    TaskStatus,
+    TaskStatusHistory,
+    User,
+)
+from db import get_db
+from dependencies import get_current_user, require_admin, require_manager
+from schemas import (
+    CompetitionResponse,
+    CompetitionUpdate,
+    ParticipantResponse,
+    ParticipantUpdate,
+    RewardResponse,
+    RewardTypeResponse,
+    RewardTypeUpdate,
+    RewardUpdate,
+    TagResponse,
+    TagUpdate,
+    TaskResponse,
+    TaskStatusResponse,
+    TaskStatusUpdate,
+    TaskUpdate,
+    UserResponse,
+    UserUpdate,
+)
 
 router = APIRouter(prefix="", tags=["PUT"])
 
-@router.put("/users/me", response_model=UserResponse)
-def update_own_user(
-    payload: UserUpdate,
-    current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    user: User = current_user["user"]
+_USER_EDITABLE_TASK_FIELDS = {"title", "description"}
 
+
+def _to_naive_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _apply_user_updates(user: User, payload: UserUpdate, db: Session, *, allow_role: bool) -> None:
     if payload.first_name is not None:
         user.first_name = payload.first_name
-
     if payload.last_name is not None:
         user.last_name = payload.last_name
-
     user.name = f"{user.first_name} {user.last_name}".strip()
 
     if payload.email and payload.email != user.email:
@@ -43,75 +66,87 @@ def update_own_user(
     if payload.password:
         user.password_hash = get_password_hash(payload.password)
 
+    if allow_role and payload.role:
+        if payload.role not in ("user", "manager", "admin"):
+            raise HTTPException(
+                status_code=400,
+                detail="Недопустимая роль. Используйте 'user', 'manager' или 'admin'",
+            )
+        user.role = payload.role
+
+
+def _ensure_competition_started(db: Session, competition_id: int | None, action_label: str) -> None:
+    if not competition_id:
+        return
+    competition = db.query(Competition).filter(Competition.id == competition_id).first()
+    if not competition or not competition.start_date:
+        return
+    start_date = _to_naive_utc(competition.start_date)
+    if start_date and datetime.utcnow() < start_date:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Нельзя {action_label} до начала соревнования. "
+                f"Соревнование начинается {start_date.strftime('%d.%m.%Y %H:%M')}"
+            ),
+        )
+
+
+def _user_response_with_competition(db: Session, user: User) -> UserResponse:
+    p = (
+        db.query(Participant)
+        .filter(Participant.user_id == user.id)
+        .order_by(Participant.competition_id.desc())
+        .first()
+    )
+    return UserResponse(
+        id=user.id,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        username=user.username,
+        email=user.email,
+        role=user.role,
+        current_competition_id=p.competition_id if p else None,
+        moodle_id=user.moodle_id,
+    )
+
+
+@router.put("/users/me", response_model=UserResponse)
+def update_own_user(
+    payload: UserUpdate,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    user: User = current_user["user"]
+    _apply_user_updates(user, payload, db, allow_role=False)
     db.commit()
     db.refresh(user)
-    return user
+    return _user_response_with_competition(db, user)
+
 
 @router.put("/admin/users/{user_id}", response_model=UserResponse)
 def update_user_by_admin(
     user_id: int,
     payload: UserUpdate,
     current_user: dict = Depends(require_admin),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
-    if payload.first_name is not None:
-        user.first_name = payload.first_name
-
-    if payload.last_name is not None:
-        user.last_name = payload.last_name
-
-    user.name = f"{user.first_name} {user.last_name}".strip()
-
-    if payload.email and payload.email != user.email:
-        if db.query(User).filter(User.email == payload.email).first():
-            raise HTTPException(status_code=400, detail="Пользователь с таким email уже существует")
-        user.email = payload.email
-
-    if payload.password:
-        user.password_hash = get_password_hash(payload.password)
-
-    if payload.role:
-        if payload.role not in ['user', 'manager', 'admin']:
-            raise HTTPException(status_code=400, detail="Недопустимая роль. Используйте 'user', 'manager' или 'admin'")
-        user.role = payload.role
-
+    _apply_user_updates(user, payload, db, allow_role=True)
     db.commit()
     db.refresh(user)
-    return user
+    return _user_response_with_competition(db, user)
 
-
-# @router.put("/boards/{board_id}", response_model=BoardResponse)
-# def update_board(
-#     board_id: int,
-#     update_data: BoardUpdate,
-#     current_user: dict = Depends(get_current_user),
-#     db: Session = Depends(get_db)
-# ):
-#     board = db.query(Board).filter(
-#         Board.id == board_id,
-#         Board.user_id == current_user["user"].id
-#     ).first()
-#     if not board:
-#         raise HTTPException(status_code=404, detail="Board не найден или не принадлежит вам")
-#
-#     for field, value in update_data.dict(exclude_unset=True).items():
-#         if value is not None:
-#             setattr(board, field, value)
-#
-#     db.commit()
-#     db.refresh(board)
-#     return board
 
 @router.put("/task-statuses/{status_id}", response_model=TaskStatusResponse)
 def update_task_status(
     status_id: int,
     update_data: TaskStatusUpdate,
     current_user: dict = Depends(require_admin),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     status_obj = db.query(TaskStatus).filter(TaskStatus.id == status_id).first()
     if not status_obj:
@@ -121,7 +156,7 @@ def update_task_status(
         if db.query(TaskStatus).filter(TaskStatus.code == update_data.code).first():
             raise HTTPException(status_code=400, detail="TaskStatus с таким code уже существует")
 
-    for field, value in update_data.dict(exclude_unset=True).items():
+    for field, value in update_data.model_dump(exclude_unset=True).items():
         if value is not None:
             setattr(status_obj, field, value)
 
@@ -129,34 +164,13 @@ def update_task_status(
     db.refresh(status_obj)
     return status_obj
 
-# @router.put("/categories/{category_id}", response_model=CategoryResponse)
-# def update_category(
-#     category_id: int,
-#     update_data: CategoryUpdate,
-#     current_user: dict = Depends(get_current_user),
-#     db: Session = Depends(get_db)
-# ):
-#     category = db.query(Category).filter(
-#         Category.id == category_id,
-#         Category.user_id == current_user["user"].id
-#     ).first()
-#     if not category:
-#         raise HTTPException(status_code=404, detail="Category не найдена или не принадлежит вам")
-#
-#     for field, value in update_data.dict(exclude_unset=True).items():
-#         if value is not None:
-#             setattr(category, field, value)
-#
-#     db.commit()
-#     db.refresh(category)
-#     return category
 
 @router.put("/tags/{tag_id}", response_model=TagResponse)
 def update_tag(
     tag_id: int,
     update_data: TagUpdate,
     current_user: dict = Depends(require_admin),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     tag = db.query(Tag).filter(Tag.id == tag_id).first()
     if not tag:
@@ -166,7 +180,7 @@ def update_tag(
         if db.query(Tag).filter(Tag.name == update_data.name).first():
             raise HTTPException(status_code=400, detail="Tag с таким именем уже существует")
 
-    for field, value in update_data.dict(exclude_unset=True).items():
+    for field, value in update_data.model_dump(exclude_unset=True).items():
         if value is not None:
             setattr(tag, field, value)
 
@@ -174,36 +188,23 @@ def update_tag(
     db.refresh(tag)
     return tag
 
+
 @router.put("/tasks/{task_id}", response_model=TaskResponse)
 def update_task(
     task_id: int,
     update_data: TaskUpdate,
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    task = db.query(Task).filter(
-        Task.id == task_id,
-        Task.user_id == current_user["user"].id
-    ).first()
+    task = (
+        db.query(Task)
+        .filter(Task.id == task_id, Task.user_id == current_user["user"].id)
+        .first()
+    )
     if not task:
         raise HTTPException(status_code=404, detail="Task не найдена или не принадлежит вам")
 
-    # if update_data.board_id and update_data.board_id != task.board_id:
-    #     board = db.query(Board).filter(
-    #         Board.id == update_data.board_id,
-    #         Board.user_id == current_user["user"].id
-    #     ).first()
-    #     if not board:
-    #         raise HTTPException(status_code=400, detail="Недопустимый board_id")
-    #
-    # if update_data.category_id and update_data.category_id != task.category_id:
-    #     category = db.query(Category).filter(
-    #         Category.id == update_data.category_id,
-    #         Category.user_id == current_user["user"].id
-    #     ).first()
-    #     if not category:
-    #         raise HTTPException(status_code=400, detail="Недопустимый category_id")
-
+    is_privileged = current_user["role"] in ("admin", "manager")
     new_status_id = update_data.status_id
     old_status_id = task.status_id
     old_status = db.query(TaskStatus).filter(TaskStatus.id == old_status_id).first()
@@ -213,24 +214,14 @@ def update_task(
         if not new_status:
             raise HTTPException(status_code=400, detail="Недопустимый status_id")
 
-        # Запрещаем отмечать задачу выполненной/отправленной на подтверждение до начала соревнования
-        if new_status.code in ("done", "hold done") and task.competition_id:
-            competition = db.query(Competition).filter(Competition.id == task.competition_id).first()
-            if competition:
-                now = datetime.utcnow()
-                start_date = competition.start_date
-                if hasattr(start_date, 'replace') and start_date.tzinfo is not None:
-                    start_date = start_date.replace(tzinfo=None)
-                if now < start_date:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Нельзя пометить задачу выполненной до начала соревнования. Соревнование начинается {start_date.strftime('%d.%m.%Y %H:%M')}"
-                    )
+        if new_status.code in ("done", "hold done"):
+            _ensure_competition_started(db, task.competition_id, "пометить задачу выполненной")
 
-        # Обычный пользователь не может сразу ставить статус "done" — переводим в "hold done"
-        if new_status.code == "done" and current_user["user"].role not in ("admin", "manager"):
+        if new_status.code == "done" and not is_privileged:
             hold_status = db.query(TaskStatus).filter(TaskStatus.code == "hold done").first()
-            task.status_id = hold_status.id if hold_status else new_status.id
+            if not hold_status:
+                raise HTTPException(status_code=403, detail="Подтверждение задачи доступно только менеджеру")
+            task.status_id = hold_status.id
         else:
             task.status_id = new_status.id
 
@@ -241,14 +232,25 @@ def update_task(
             task.reopened_count = (task.reopened_count or 0) + 1
             task.completed_at = None
 
-    for field, value in update_data.dict(exclude_unset=True).items():
-        if field == "status_id":
+    for field, value in update_data.model_dump(exclude_unset=True).items():
+        if field == "status_id" or value is None:
             continue
-        if value is not None:
-            setattr(task, field, value)
+        if not is_privileged and field not in _USER_EDITABLE_TASK_FIELDS:
+            continue
+        if field in ("due_date", "completed_at"):
+            value = _to_naive_utc(value)
+        setattr(task, field, value)
 
     if task.status_id != old_status_id:
-        db.add(TaskStatusHistory(task_id=task.id, from_status_id=old_status_id, to_status_id=task.status_id, due_date_snapshot=task.due_date, changed_by_id=current_user["user"].id))
+        db.add(
+            TaskStatusHistory(
+                task_id=task.id,
+                from_status_id=old_status_id,
+                to_status_id=task.status_id,
+                due_date_snapshot=task.due_date,
+                changed_by_id=current_user["user"].id,
+            )
+        )
     db.commit()
     db.refresh(task)
     return task
@@ -258,14 +260,9 @@ def update_task(
 def confirm_task_completion(
     task_id: int,
     current_user: dict = Depends(require_manager),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """
-    Менеджер подтверждает выполнение задачи:
-    - задача должна быть в статусе 'hold done'
-    - после подтверждения статус меняется на 'done'
-    - пользователю начисляются баллы за задачу
-    """
+    """Менеджер подтверждает выполнение задачи в статусе 'hold done' и начисляет баллы."""
     task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task не найдена")
@@ -276,86 +273,82 @@ def confirm_task_completion(
     if not done_status:
         raise HTTPException(status_code=400, detail="Статус 'done' не настроен в системе")
 
+    if task.status_id == done_status.id:
+        raise HTTPException(status_code=400, detail="Задача уже подтверждена")
+
     if hold_status and task.status_id != hold_status.id:
-        if task.status_id == done_status.id:
-            raise HTTPException(status_code=400, detail="Задача уже подтверждена")
         raise HTTPException(status_code=400, detail="Задача не ожидает подтверждения")
 
-    # Дополнительная проверка начала соревнования (аналогичная обычному обновлению статуса)
-    if task.competition_id:
-        competition = db.query(Competition).filter(Competition.id == task.competition_id).first()
-        if competition:
-            now = datetime.utcnow()
-            start_date = competition.start_date
-            if hasattr(start_date, 'replace') and start_date.tzinfo is not None:
-                start_date = start_date.replace(tzinfo=None)
-            if now < start_date:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "Нельзя подтвердить задачу до начала соревнования. "
-                        f"Соревнование начинается {start_date.strftime('%d.%m.%Y %H:%M')}"
-                    ),
-                )
+    _ensure_competition_started(db, task.competition_id, "подтвердить задачу")
 
-    # Меняем статус на 'done' и фиксируем время завершения (если ещё не установлено)
     old_status_id = task.status_id
     task.status_id = done_status.id
     if not task.completed_at:
         task.completed_at = datetime.utcnow()
 
-    # Расчёт баллов с учётом дедлайна
     points_to_award = task.estimated_points or 0
     if task.due_date:
-        now = datetime.utcnow()
-        due_date = task.due_date
-        if hasattr(due_date, 'replace') and due_date.tzinfo is not None:
-            due_date = due_date.replace(tzinfo=None)
-        if now > due_date:
+        due_date = _to_naive_utc(task.due_date)
+        if due_date and datetime.utcnow() > due_date:
             points_to_award = 0
 
-    # Подбираем тип награды: сначала по коду 'bonus1', иначе любой доступный
+    task.awarded_points = points_to_award
+
     reward_type = db.query(RewardType).filter(RewardType.code == "bonus1").first()
     if not reward_type:
         reward_type = db.query(RewardType).first()
 
     if reward_type and points_to_award > 0:
-        reward = Reward(
-            user_id=task.user_id,
-            type_id=reward_type.id,
-            points_amount=points_to_award,
-            reason=f"Выполнена задача (ID: {task.id})",
+        db.add(
+            Reward(
+                user_id=task.user_id,
+                type_id=reward_type.id,
+                points_amount=points_to_award,
+                reason=f"Выполнена задача (ID: {task.id})",
+            )
         )
-        db.add(reward)
-
-        # Обновляем score участника соревнования
         if task.competition_id:
-            participant = db.query(Participant).filter(
-                Participant.competition_id == task.competition_id,
-                Participant.user_id == task.user_id,
-            ).first()
+            participant = (
+                db.query(Participant)
+                .filter(
+                    Participant.competition_id == task.competition_id,
+                    Participant.user_id == task.user_id,
+                )
+                .first()
+            )
             if participant:
                 participant.score += points_to_award
 
-    db.add(TaskStatusHistory(task_id=task.id, from_status_id=old_status_id, to_status_id=done_status.id, due_date_snapshot=task.due_date, changed_by_id=current_user["user"].id))
-    db.add(TaskReview(
-        task_id=task.id,
-        reviewer_id=current_user["user"].id,
-        accepted=True,
-        returned_for_revision=False,
-        grade=5.0,
-        reviewed_at=datetime.utcnow(),
-    ))
+    db.add(
+        TaskStatusHistory(
+            task_id=task.id,
+            from_status_id=old_status_id,
+            to_status_id=done_status.id,
+            due_date_snapshot=task.due_date,
+            changed_by_id=current_user["user"].id,
+        )
+    )
+    db.add(
+        TaskReview(
+            task_id=task.id,
+            reviewer_id=current_user["user"].id,
+            accepted=True,
+            returned_for_revision=False,
+            grade=5.0,
+            reviewed_at=datetime.utcnow(),
+        )
+    )
     db.commit()
     db.refresh(task)
     return task
+
 
 @router.put("/reward-types/{type_id}", response_model=RewardTypeResponse)
 def update_reward_type(
     type_id: int,
     update_data: RewardTypeUpdate,
     current_user: dict = Depends(require_admin),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     rt = db.query(RewardType).filter(RewardType.id == type_id).first()
     if not rt:
@@ -365,7 +358,7 @@ def update_reward_type(
         if db.query(RewardType).filter(RewardType.code == update_data.code).first():
             raise HTTPException(status_code=400, detail="RewardType с таким code уже существует")
 
-    for field, value in update_data.dict(exclude_unset=True).items():
+    for field, value in update_data.model_dump(exclude_unset=True).items():
         if value is not None:
             setattr(rt, field, value)
 
@@ -373,19 +366,17 @@ def update_reward_type(
     db.refresh(rt)
     return rt
 
+
 @router.put("/rewards/{reward_id}", response_model=RewardResponse)
 def update_reward(
     reward_id: int,
     update_data: RewardUpdate,
-    current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    current_user: dict = Depends(require_manager),
+    db: Session = Depends(get_db),
 ):
-    reward = db.query(Reward).filter(
-        Reward.id == reward_id,
-        Reward.user_id == current_user["user"].id
-    ).first()
+    reward = db.query(Reward).filter(Reward.id == reward_id).first()
     if not reward:
-        raise HTTPException(status_code=404, detail="Reward не найден или не принадлежит вам")
+        raise HTTPException(status_code=404, detail="Reward не найден")
 
     old_points = reward.points_amount
 
@@ -393,39 +384,39 @@ def update_reward(
         if not db.query(RewardType).filter(RewardType.id == update_data.type_id).first():
             raise HTTPException(status_code=400, detail="Недопустимый type_id")
 
-    for field, value in update_data.dict(exclude_unset=True).items():
+    for field, value in update_data.model_dump(exclude_unset=True).items():
         if value is not None:
             setattr(reward, field, value)
 
     if update_data.points_amount is not None and update_data.points_amount != old_points:
         delta = update_data.points_amount - old_points
-        # Обновляем score в participants по привязке награды к задаче (reason содержит task id)
         if reward.reason and "Выполнена задача" in reward.reason:
-            task_id_match = re.search(r'ID:\s*(\d+)', reward.reason)
+            task_id_match = re.search(r"ID:\s*(\d+)", reward.reason)
             if task_id_match:
-                try:
-                    tid = int(task_id_match.group(1))
-                    t = db.query(Task).filter(Task.id == tid, Task.user_id == current_user["user"].id).first()
-                    if t and t.competition_id:
-                        participant = db.query(Participant).filter(
+                t = db.query(Task).filter(Task.id == int(task_id_match.group(1))).first()
+                if t and t.competition_id:
+                    participant = (
+                        db.query(Participant)
+                        .filter(
                             Participant.competition_id == t.competition_id,
-                            Participant.user_id == current_user["user"].id
-                        ).first()
-                        if participant:
-                            participant.score += delta
-                except (ValueError, AttributeError):
-                    pass
+                            Participant.user_id == reward.user_id,
+                        )
+                        .first()
+                    )
+                    if participant:
+                        participant.score += delta
 
     db.commit()
     db.refresh(reward)
     return reward
+
 
 @router.put("/competitions/{competition_id}", response_model=CompetitionResponse)
 def update_competition(
     competition_id: int,
     competition_update: CompetitionUpdate,
     current_user: dict = Depends(require_manager),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     competition = db.query(Competition).filter(Competition.id == competition_id).first()
     if not competition:
@@ -433,39 +424,45 @@ def update_competition(
 
     update_data = competition_update.model_dump(exclude_unset=True)
 
-    if 'start_date' in update_data and update_data['start_date'] is not None:
-        start_date = update_data['start_date']
-        if start_date.tzinfo is not None:
-            update_data['start_date'] = start_date.replace(tzinfo=None)
-    
-    if 'end_date' in update_data and update_data['end_date'] is not None:
-        end_date = update_data['end_date']
-        if end_date.tzinfo is not None:
-            update_data['end_date'] = end_date.replace(tzinfo=None)
-    
+    new_title = update_data.get("title")
+    if new_title and new_title != competition.title:
+        if db.query(Competition).filter(Competition.title == new_title).first():
+            raise HTTPException(status_code=400, detail="Соревнование с таким названием уже существует")
+
+    if "start_date" in update_data and update_data["start_date"] is not None:
+        update_data["start_date"] = _to_naive_utc(update_data["start_date"])
+    if "end_date" in update_data and update_data["end_date"] is not None:
+        update_data["end_date"] = _to_naive_utc(update_data["end_date"])
+
+    effective_start = update_data.get("start_date", competition.start_date)
+    effective_end = update_data.get("end_date", competition.end_date)
+    if effective_start and effective_end and effective_end <= effective_start:
+        raise HTTPException(status_code=400, detail="Дата окончания должна быть позже даты начала")
+
     for field, value in update_data.items():
-        setattr(competition, field, value)
+        if value is not None:
+            setattr(competition, field, value)
 
     db.commit()
     db.refresh(competition)
-
     return competition
+
 
 @router.put("/participants/{participant_id}", response_model=ParticipantResponse)
 def update_participant(
     participant_id: int,
     update_data: ParticipantUpdate,
     current_user: dict = Depends(require_manager),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """Обновляет score участника соревнования"""
+    """Обновляет score участника соревнования."""
     participant = db.query(Participant).filter(Participant.id == participant_id).first()
     if not participant:
         raise HTTPException(status_code=404, detail="Участник не найден")
-    
+
     if update_data.score is not None:
         participant.score = update_data.score
-    
+
     db.commit()
     db.refresh(participant)
     return participant

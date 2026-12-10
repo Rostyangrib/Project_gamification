@@ -18,6 +18,7 @@ x-platform-environment: &platform-environment
   TASK_CREATION_MODE: ${TASK_CREATION_MODE:-direct}
   DIRECT_TASK_POINTS: "10"
   YC_MAIL_FUNCTION_URL: ${YC_MAIL_FUNCTION_URL:-}
+  YC_MAIL_FUNCTION_API_KEY: ${YC_MAIL_FUNCTION_API_KEY:-}
   GRAFANA_INFINITY_KEY: ${GRAFANA_INFINITY_KEY}
 services:
   db:
@@ -69,6 +70,8 @@ services:
       MCP_INTERNAL_TOKEN: ${MCP_INTERNAL_TOKEN:?Set MCP_INTERNAL_TOKEN in shared/.env}
     mem_limit: 512m
     cpus: 1.0
+    depends_on:
+      ollama: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
       interval: 10s
@@ -82,9 +85,16 @@ services:
     command: ["python", "/app/production-start.py"]
     environment:
       <<: *platform-environment
+      GIGACHAT_AUTH_KEY: ${GIGACHAT_AUTH_KEY:-}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-3-Ultra}
+      GIGACHAT_API_URL: ${GIGACHAT_API_URL:-https://api.giga.chat/v1/chat/completions}
+      GIGACHAT_OAUTH_URL: ${GIGACHAT_OAUTH_URL:-https://ngw.devices.sberbank.ru:9443/api/v2/oauth}
+      GIGACHAT_VERIFY_SSL: ${GIGACHAT_VERIFY_SSL:-false}
+      GIGACHAT_CA_BUNDLE: ${GIGACHAT_CA_BUNDLE:-}
       YANDEX_API_KEY: ${YANDEX_API_KEY:-}
       YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:-}
-      TASK_EVALUATION_MODE: ${TASK_EVALUATION_MODE:-}
+      TASK_EVALUATION_MODE: ${TASK_EVALUATION_MODE:-gigachat}
       INIT_DB: "true"
       RESET_DB_ON_START: "false"
       MCP_SERVICE_URL: http://mcp:8000

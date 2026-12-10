@@ -1,7 +1,9 @@
+import os
 import re
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -21,6 +23,11 @@ class AuthService:
     @staticmethod
     def _split_name(name: str) -> tuple[str, str]:
         parts = name.strip().split(maxsplit=1)
+        if not parts:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Имя не может быть пустым",
+            )
         return parts[0], parts[1] if len(parts) > 1 else "-"
 
     def _unique_username(self, email: str) -> str:
@@ -35,6 +42,8 @@ class AuthService:
         return candidate
 
     def _moodle_credentials(self) -> tuple[str, str] | None:
+        if os.getenv("TESTING", "false").lower() == "true":
+            return None
         url = settings.moodle_url.strip()
         token = settings.moodle_token.strip()
         if url and token:
@@ -96,9 +105,16 @@ class AuthService:
             is_active=True,
             moodle_id=moodle_id,
         )
-        self.db.add(user)
-        self.db.commit()
-        self.db.refresh(user)
+        try:
+            self.db.add(user)
+            self.db.commit()
+            self.db.refresh(user)
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email или имя пользователя уже зарегистрированы",
+            ) from exc
         return user
 
     def authenticate(self, email: str, password: str) -> tuple[User, str]:
@@ -127,13 +143,11 @@ class AuthService:
 
     def authorize(self, user: User) -> str:
         """Apply the common login ABAC rules to an authenticated user."""
-
         self._assert_abac_access(user, "login")
         return create_access_token(user.id, user.email)
 
     def authorize_mcp(self, user: User) -> str:
         """Apply common login rules and the MCP role policy."""
-
         self._assert_abac_access(user, "login")
         self._assert_abac_access(user, "mcp_access")
         return create_access_token(user.id, user.email)

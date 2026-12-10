@@ -1,10 +1,18 @@
-from pydantic import BaseModel, EmailStr, Field, field_serializer
+from pydantic import BaseModel, EmailStr, Field, field_serializer, field_validator
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=6)
-    name: str = Field(min_length=1)
+    password: str = Field(min_length=6, max_length=72)
+    name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Имя не может быть пустым")
+        return cleaned
 
 
 class LoginRequest(BaseModel):
@@ -39,8 +47,3 @@ class UserResponse(BaseModel):
 class AuthCheckResponse(BaseModel):
     allowed: bool
     reason: str
-
-
-class ErrorResponse(BaseModel):
-    detail: str
-    reason: str | None = None

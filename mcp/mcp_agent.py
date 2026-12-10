@@ -113,9 +113,16 @@ def merge(names: list[str], results: list[object]) -> object:
 
 
 def parse_args(arguments: object) -> dict:
+    if arguments is None:
+        return {}
     if isinstance(arguments, str):
-        return json.loads(arguments)
-    return dict(arguments)
+        parsed = json.loads(arguments)
+        if not isinstance(parsed, dict):
+            raise ValueError("Аргументы инструмента должны быть JSON-объектом")
+        return parsed
+    if isinstance(arguments, dict):
+        return dict(arguments)
+    raise ValueError("Некорректный формат аргументов инструмента")
 
 
 def parse_tool_result(mcp_result, tool_name: str) -> object:
@@ -150,7 +157,7 @@ def parse_tool_result(mcp_result, tool_name: str) -> object:
 async def call_tool(session, name: str, args: dict) -> tuple[str, object]:
     mcp_result = await session.call_tool(name, args)
     parsed = parse_tool_result(mcp_result, name)
-    simplified = simplify(parsed)
+    simplified = simplify(parsed, source=name)
     return json.dumps(simplified, ensure_ascii=False), simplified
 
 
@@ -214,15 +221,24 @@ async def run_agent_prompt(
         names: list[str] = []
         results: list[object] = []
         for call in tool_calls:
-            args = parse_args(call.function.arguments)
+            try:
+                args = parse_args(call.function.arguments)
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                err_payload = {"error": f"Некорректные аргументы {call.function.name}: {exc}"}
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_name": call.function.name,
+                        "content": safe_text(json.dumps(err_payload, ensure_ascii=False)),
+                    }
+                )
+                continue
             signature = json.dumps(
                 [call.function.name, sanitize(args)],
                 ensure_ascii=False,
                 sort_keys=True,
             )
             if signature in seen_calls:
-                if last_results is not None:
-                    return last_results, tools_used
                 continue
             seen_calls.add(signature)
             text, parsed = await call_tool(session, call.function.name, args)
@@ -246,4 +262,6 @@ async def run_agent_prompt(
         if tool_results_are_final(prompt, names):
             return last_results, tools_used
 
+    if last_results is None:
+        raise ValueError("Превышен лимит шагов агента без получения данных из Moodle")
     return last_results, tools_used

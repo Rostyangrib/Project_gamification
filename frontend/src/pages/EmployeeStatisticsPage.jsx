@@ -5,6 +5,7 @@ import styles from '../styles/EmployeeStatisticsPage.module.css';
 
 const statisticsEndpoint = '/users/me/statistics';
 const numberFormat = new Intl.NumberFormat('ru-RU');
+const formatCount = (value) => (value == null || !Number.isFinite(Number(value)) ? '—' : numberFormat.format(Number(value)));
 const summaryItems = [
   { key: 'total_competitions', label: 'Соревнования' },
   { key: 'total_score', label: 'Общий счёт по соревнованиям' },
@@ -97,7 +98,7 @@ export default function EmployeeStatisticsPage() {
                 <div key={key} className={styles.metric}>
                   <dt>{label}</dt>
                   <dd className={key === 'total_score' ? styles.score : undefined}>
-                    {numberFormat.format(overview.statistics[key])}
+                    {formatCount(overview.statistics?.[key])}
                   </dd>
                 </div>
               ))}
@@ -109,13 +110,13 @@ export default function EmployeeStatisticsPage() {
                   {difficultyItems.map(({ key, label, range, tone }) => (
                     <div key={key} className={styles.difficultyRow} data-tone={tone}>
                       <dt><strong>{label}</strong><span>{range}</span></dt>
-                      <dd>{numberFormat.format(overview.statistics[key])}</dd>
+                      <dd>{formatCount(overview.statistics?.[key])}</dd>
                     </div>
                   ))}
                 </dl>
                 <dl className={styles.overdue}>
                   <dt>Просроченные задачи</dt>
-                  <dd>{numberFormat.format(overview.statistics.wasted_tasks_count)}</dd>
+                  <dd>{formatCount(overview.statistics?.wasted_tasks_count)}</dd>
                 </dl>
               </section>
               <section className={styles.panel} aria-labelledby="employee-tags">

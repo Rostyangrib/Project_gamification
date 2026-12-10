@@ -77,8 +77,14 @@ export const countdownParts = (endDate, now = new Date()) => {
 
 export const taskDate = (task) => localDateKey(task?.due_date || task?.created_at);
 
-export const filterCompetitionTasks = (tasks, competitionId) =>
-  (tasks || []).filter((task) => Number(task.competition_id) === Number(competitionId));
+export const filterCompetitionTasks = (tasks, competitionId) => {
+  if (competitionId === '' || competitionId == null) return [];
+  const targetId = Number(competitionId);
+  if (!Number.isFinite(targetId)) return [];
+  return (tasks || []).filter(
+    (task) => task.competition_id != null && Number(task.competition_id) === targetId
+  );
+};
 
 export const leaderboardPath = (competitionId) => `/leaderboards?competitionId=${encodeURIComponent(competitionId)}`;
 export const taskPath = (taskId) => `/tasks/${encodeURIComponent(taskId)}`;

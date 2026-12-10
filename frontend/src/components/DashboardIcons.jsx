@@ -17,7 +17,6 @@ export const StarIcon = (props) => <Icon {...props}><path d="m12 2.8 2.8 5.7 6.2
 export const ChevronIcon = ({ direction = 'right', ...props }) => <Icon {...props}><path d={direction === 'left' ? 'm15 18-6-6 6-6' : direction === 'down' ? 'm6 9 6 6 6-6' : 'm9 18 6-6-6-6'}/></Icon>;
 export const CloseIcon = (props) => <Icon {...props}><path d="m6 6 12 12M18 6 6 18"/></Icon>;
 export const MenuIcon = (props) => <Icon {...props}><path d="M4 6h16M4 12h16M4 18h16"/></Icon>;
-export const ExternalIcon = (props) => <Icon {...props}><path d="M14 3h7v7M10 14 21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></Icon>;
 export const SearchIcon = (props) => <Icon {...props}><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></Icon>;
 export const PlusIcon = (props) => <Icon {...props}><path d="M12 5v14M5 12h14"/></Icon>;
 export const EditIcon = (props) => <Icon {...props}><path d="m4 20 4.2-1 10.5-10.5a2.1 2.1 0 0 0-3-3L5.2 16 4 20Z"/><path d="m14.5 6.5 3 3"/></Icon>;
@@ -33,10 +32,8 @@ export const ShieldIcon = (props) => <Icon {...props}><path d="M12 22s8-4 8-10V5
 export const TagIcon = (props) => <Icon {...props}><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></Icon>;
 export const WorkflowIcon = (props) => <Icon {...props}><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><path d="M9 6h6M18 9v6M9 6v12h6"/></Icon>;
 export const CopyIcon = (props) => <Icon {...props}><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></Icon>;
-export const LockIcon = (props) => <Icon {...props}><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>;
 export const AlertTriangleIcon = (props) => <Icon {...props}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></Icon>;
 export const FilterIcon = (props) => <Icon {...props}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></Icon>;
-export const ArrowUpDownIcon = (props) => <Icon {...props}><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></Icon>;
 
 export const BrandMark = ({ className = '' }) => (
   <svg className={className} width="58" height="58" viewBox="0 0 64 64" aria-label="Геймификация" role="img">

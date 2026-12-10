@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field, field_serializer, model_validator
 
 
@@ -72,7 +74,7 @@ class ExternalServiceResponse(BaseModel):
     has_token: bool
     login: str
     service: str
-    created_at: object | None = None
+    created_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 

@@ -8,16 +8,14 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { isAxiosError } from 'axios'
 import api from '../api/client'
 import type { User } from '../types/auth'
 
 interface AuthContextValue {
   user: User | null
   isLoading: boolean
-  login: (email: string, password: string) => Promise<void>
   loginWithPlatform: (platformToken: string) => Promise<void>
-  logout: () => Promise<void>
-  refreshUser: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -41,51 +39,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (revision === authRevision.current) {
         setUser(normalizeUser(data))
       }
-    } catch {
-      if (revision === authRevision.current) {
+    } catch (error) {
+      if (revision !== authRevision.current) return
+      const status = isAxiosError(error) ? error.response?.status : undefined
+      if (status === 401 || status === 403) {
         setUser(null)
       }
     }
   }, [])
 
   useEffect(() => {
-    const resyncSession = () => {
-      void refreshUser()
-    }
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        resyncSession()
+        void refreshUser()
       }
     }
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        resyncSession()
+        void refreshUser()
       }
     }
 
-    // Firefox may restore the complete React tree from its back/forward cache
-    // or focus an already-open localhost tab without mounting the app again.
     window.addEventListener('pageshow', handlePageShow)
-    window.addEventListener('focus', resyncSession)
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
       window.removeEventListener('pageshow', handlePageShow)
-      window.removeEventListener('focus', resyncSession)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [refreshUser])
-
-  const login = useCallback(async (email: string, password: string) => {
-    const revision = ++authRevision.current
-    await api.post<User>('/auth/login', { email, password })
-    // Read the cookie-backed session exactly as a full page reload does. This
-    // makes navigation and role-dependent controls use the authoritative user.
-    const { data } = await api.get<User>('/auth/me')
-    if (revision === authRevision.current) {
-      setUser(normalizeUser(data))
-    }
-  }, [])
 
   const loginWithPlatform = useCallback(async (platformToken: string) => {
     const revision = ++authRevision.current
@@ -107,15 +89,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const logout = useCallback(async () => {
-    ++authRevision.current
-    await api.post('/auth/logout')
-    setUser(null)
-  }, [])
-
   const value = useMemo(
-    () => ({ user, isLoading, login, loginWithPlatform, logout, refreshUser }),
-    [user, isLoading, login, loginWithPlatform, logout, refreshUser],
+    () => ({ user, isLoading, loginWithPlatform }),
+    [user, isLoading, loginWithPlatform],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

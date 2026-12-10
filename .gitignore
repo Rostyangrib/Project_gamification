@@ -3,6 +3,8 @@
 !.env.example
 shared/
 backups/
+backend_data/
+artifacts/
 *.log
 *.dump
 db_backup.sql
@@ -15,3 +17,5 @@ node_modules/
 frontend/dist/
 output/
 test_reports/
+test_screenshots/
+frontend_walkthrough_screens/

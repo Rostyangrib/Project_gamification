@@ -89,8 +89,8 @@ class Policy(Base):
     name = Column(String(255), nullable=False, unique=True)
     effect = Column(String(16), nullable=False)
     priority = Column(Integer, nullable=False, default=0)
-    target = Column(JSONB, nullable=False)
-    condition = Column(JSONB, nullable=False)
+    target = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
+    condition = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
     is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     reason = Column(String(500), nullable=False, default="", server_default="")
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
@@ -698,14 +698,20 @@ def sync_moodle_ids(db: Session) -> int:
 
 
 def _configure_overdue_job(db: Session) -> None:
-    db.execute(text("CREATE EXTENSION IF NOT EXISTS pg_cron"))
-    db.commit()
+    try:
+        db.execute(text("CREATE EXTENSION IF NOT EXISTS pg_cron"))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"Skipping pg_cron overdue job setup: {exc}")
+        return
     db.execute(text("""
         CREATE OR REPLACE FUNCTION mark_overdue_tasks() RETURNS void LANGUAGE plpgsql AS $$
         BEGIN
             UPDATE tasks t SET status_id = ts.id, updated_at = now()
             FROM task_status ts
             WHERE ts.code = 'wasted'
+              AND COALESCE(t.is_archived, false) = false
               AND t.due_date IS NOT NULL
               AND t.due_date < now()
               AND t.status_id NOT IN (
@@ -722,6 +728,8 @@ def _configure_overdue_job(db: Session) -> None:
 
 
 def init_db() -> None:
+    import moodle_activity  # noqa: F401 — регистрирует таблицу moodle_activity_completions в Base.metadata
+
     Base.metadata.create_all(bind=engine)
     with Session(engine) as db:
         _migrate_merged_users(db)
@@ -729,7 +737,7 @@ def init_db() -> None:
         _configure_overdue_job(db)
 
         if os.getenv("RESET_DB_ON_START", "false").lower() == "true":
-            db.execute(text("TRUNCATE TABLE hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, users RESTART IDENTITY CASCADE"))
+            db.execute(text("TRUNCATE TABLE moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, users RESTART IDENTITY CASCADE"))
             db.commit()
 
         _seed(db)

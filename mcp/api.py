@@ -1,12 +1,12 @@
 import hmac
 import os
-import sys
 from pathlib import Path
+import sys
 
-import ollama
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+import ollama
 from pydantic import BaseModel, Field
 
 from mcp_agent import run_agent_prompt, to_ollama_tools
@@ -19,7 +19,7 @@ MODEL = os.getenv("OLLAMA_MODEL", "gemma4:e2b")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://host.docker.internal:11434")
 OLLAMA_CLIENT = ollama.AsyncClient(host=OLLAMA_HOST)
 MAX_STEPS = int(os.getenv("MAX_AGENT_STEPS", "5"))
-INTERNAL_TOKEN = os.environ["MCP_INTERNAL_TOKEN"]
+INTERNAL_TOKEN = os.getenv("MCP_INTERNAL_TOKEN", "")
 SERVER = Path(__file__).with_name("server.py")
 
 
@@ -34,15 +34,24 @@ class AgentResponse(BaseModel):
     tools_used: list[str]
 
 
+def _normalize_moodle_url(url: str) -> str:
+    base = url.strip().rstrip("/")
+    suffix = "/webservice/rest/server.php"
+    if base.endswith(suffix):
+        return base[: -len(suffix)]
+    return base
+
+
 def _server_env(request: AgentRequest) -> dict[str, str]:
-    env = dict(os.environ)
-    env["MOODLE_URL"] = request.moodle_url.rstrip("/")
+    env = {k: v for k, v in os.environ.items() if k != "MCP_INTERNAL_TOKEN"}
+    env["MOODLE_URL"] = _normalize_moodle_url(request.moodle_url)
     env["MOODLE_TOKEN"] = request.moodle_token
     return env
 
 
 def _authorize(token: str) -> None:
-    if not hmac.compare_digest(token, INTERNAL_TOKEN):
+    expected = (os.getenv("MCP_INTERNAL_TOKEN") or INTERNAL_TOKEN).strip()
+    if not expected or not token or not hmac.compare_digest(token, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Недействительный внутренний токен",
@@ -76,6 +85,11 @@ async def _run_agent(request: AgentRequest) -> AgentResponse:
                     **agent_runtime_settings(),
                 )
         return AgentResponse(result=result, tools_used=tools_used)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

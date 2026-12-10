@@ -68,8 +68,10 @@ def get_course_progress(courseid: int, userid: int) -> str:
     """Прогресс / процент выполнения курса для пользователя. Параметры: courseid, userid."""
     try:
         courses = moodle_api.call("core_enrol_get_users_courses", userid=userid)
+        if not isinstance(courses, list):
+            return _out({"error": "Unexpected Moodle response for user courses"})
         for course in courses:
-            if course.get("id") == courseid:
+            if isinstance(course, dict) and course.get("id") == courseid:
                 return _out(
                     {
                         "courseid": courseid,

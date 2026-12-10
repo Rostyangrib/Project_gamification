@@ -6,13 +6,8 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable
-
-if sys.platform == "win32" and hasattr(sys.stdin, "reconfigure"):
-    sys.stdin.reconfigure(encoding="utf-8")
-if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
 
 COMPLETION_STATE = {
     0: "incomplete",
@@ -20,8 +15,6 @@ COMPLETION_STATE = {
     2: "complete_pass",
     3: "complete_fail",
 }
-
-TRACKING = {0: "none", 1: "manual", 2: "automatic"}
 
 MOODLE_SOURCES = (
     "core_completion_get_activities_completion_status",
@@ -62,7 +55,10 @@ def _format_date(value: Any) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value).strftime("%Y-%m-%d")
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            return None
     return None
 
 
@@ -72,7 +68,10 @@ def _format_datetime(value: Any) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M")
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+        except (OverflowError, OSError, ValueError):
+            return None
     return None
 
 
@@ -232,8 +231,12 @@ def _table_cell(row: dict[str, Any], column: str) -> str | None:
 def simplify_grades_table(data: dict[str, Any]) -> dict[str, Any]:
     tables = []
     for table in data.get("tables", []):
+        if not isinstance(table, dict):
+            continue
         rows = []
         for row in table.get("tabledata", []):
+            if not isinstance(row, dict):
+                continue
             item_cell = row.get("itemname")
             if not isinstance(item_cell, dict):
                 continue
@@ -299,10 +302,10 @@ def detect_source(data: Any) -> str | None:
             return None
         if "email" in sample or "roles" in sample:
             return "core_enrol_get_enrolled_users"
-        if "categoryid" in sample:
-            return "core_course_get_courses"
         if "progress" in sample or "category" in sample:
             return "core_enrol_get_users_courses"
+        if "categoryid" in sample:
+            return "core_course_get_courses"
     return None
 
 
@@ -319,9 +322,12 @@ def simplify(data: Any, source: str | None = None) -> Any:
     detected = detect_source(data)
     if detected == "merged":
         return {
-            key: simplify(value, _normalize_source(key))
+            key: (
+                simplify(value, _normalize_source(key))
+                if _normalize_source(key) in TRANSFORMERS
+                else value
+            )
             for key, value in data.items()
-            if _normalize_source(key) in TRANSFORMERS
         }
 
     if detected and detected in TRANSFORMERS:
@@ -331,7 +337,11 @@ def simplify(data: Any, source: str | None = None) -> Any:
 
 
 def _load_input(path: str | None) -> Any:
-    text = sys.stdin.read() if path is None else open(path, encoding="utf-8").read()
+    if path is None:
+        text = sys.stdin.read()
+    else:
+        with open(path, encoding="utf-8") as file:
+            text = file.read()
     return json.loads(text)
 
 
@@ -369,4 +379,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32" and hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()

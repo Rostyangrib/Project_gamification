@@ -1,33 +1,39 @@
 # ml/ai_analyzer.py
-# Модуль для анализа задач с помощью AI (Yandex Cloud API)
+# Модуль для анализа и оценки задач с помощью AI (GigaChat API / Yandex Cloud API)
 
-import os  # Для работы с переменными окружения и путями файлов
-import requests  # Для выполнения HTTP запросов к Yandex Cloud API
-import json  # Для парсинга JSON ответов от API
-import time  # Для реализации задержек при повторных попытках запросов
-from typing import Dict, Any  # Для типизации возвращаемых значений функций
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from typing import Any, Dict
 
-
-class YandexRateLimitError(Exception):
-    """
-    Специальное исключение для ошибок rate limit Yandex Cloud API.
-    Пробрасывается когда исчерпаны все попытки retry при ошибке 429.
-    """
-    pass
+import requests
+import urllib3
 
 
-class YandexAPIError(Exception):
-    """
-    Общее исключение для ошибок Yandex Cloud API.
-    Используется для других ошибок API (не rate limit).
-    """
-    pass
+class AIRateLimitError(Exception):
+    """Ошибка превышения лимита запросов (HTTP 429) AI-провайдера."""
 
 
-# Получаем API ключ из переменных окружения
+class AIAPIError(Exception):
+    """Общая ошибка при обращении к API AI-провайдера."""
+
+
+# Обратная совместимость со старыми импортами в роутах и тестах.
+YandexRateLimitError = AIRateLimitError
+YandexAPIError = AIAPIError
+
+
+# Конфигурация GigaChat API (основной провайдер)
+GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+GIGACHAT_API_URL = "https://api.giga.chat/v1/chat/completions"
+GIGACHAT_DEFAULT_SCOPE = "GIGACHAT_API_PERS"
+GIGACHAT_DEFAULT_MODEL = "GigaChat-3-Ultra"
+
+# Конфигурация Yandex Cloud API (опциональный fallback при TASK_EVALUATION_MODE=yandex)
 YANDEX_API_KEY = os.getenv("YANDEX_API_KEY")
-
-# URL эндпоинта Yandex Cloud API для completions
 YANDEX_API_URL = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
 YANDEX_FOLDER_ID = os.getenv("YANDEX_FOLDER_ID", "").strip()
 MODEL_NAME = (
@@ -36,225 +42,450 @@ MODEL_NAME = (
     else "gpt://b1ge00tftjithijbde7u/yandexgpt/rc"
 )
 
-# Формируем полный путь к файлу с примерами задач для обучения модели
+_GIGACHAT_TOKEN_LOCK = threading.Lock()
+# Тариф Freemium допускает 1 одновременный поток запросов — сериализуем вызовы в процессе.
+_GIGACHAT_REQUEST_LOCK = threading.Lock()
+_GIGACHAT_TOKEN_CACHE: dict[str, Any] = {
+    "access_token": None,
+    "expires_at": 0.0,
+    "auth_key": None,
+    "scope": None,
+}
+_SSL_WARNING_SUPPRESSED = False
+
 _EXAMPLES_PATH = os.path.join(os.path.dirname(__file__), "task_examples.txt")
 try:
-    # Пытаемся прочитать файл с примерами задач
     with open(_EXAMPLES_PATH, "r", encoding="utf-8") as f:
         TASK_EXAMPLES = f.read()
 except Exception:
-    # Если файл не найден или ошибка чтения, используем пустую строку
     TASK_EXAMPLES = ""
 
-# Формируем полный путь к файлу с примерами оценки сложности
 _COMPLEXITY_EXAMPLES_PATH = os.path.join(os.path.dirname(__file__), "complexity_examples.txt")
 try:
-    # Пытаемся прочитать файл с примерами оценки сложности
     with open(_COMPLEXITY_EXAMPLES_PATH, "r", encoding="utf-8") as f:
         COMPLEXITY_EXAMPLES = f.read()
 except Exception:
-    # Если файл не найден или ошибка чтения, используем пустую строку
     COMPLEXITY_EXAMPLES = ""
 
 
-def _call_yandex_with_messages(messages: list, temperature: float = 0.3, max_tokens: int = 5000,
-                               json_mode: bool = False) -> dict:
-    """
-    Выполняет запрос к Yandex Cloud API и возвращает распарсенный JSON ответ.
-    Включает механизм повторных попыток при ошибках rate limit.
+def _clear_gigachat_token_cache() -> None:
+    with _GIGACHAT_TOKEN_LOCK:
+        _GIGACHAT_TOKEN_CACHE["access_token"] = None
+        _GIGACHAT_TOKEN_CACHE["expires_at"] = 0.0
+        _GIGACHAT_TOKEN_CACHE["auth_key"] = None
+        _GIGACHAT_TOKEN_CACHE["scope"] = None
 
-    Args:
-        messages: Список сообщений для модели в формате [{"role": "...", "content": "..."}]
-        temperature: Креативность ответа (0.0 - детерминированный, 1.0 - креативный)
-        max_tokens: Максимальное количество токенов в ответе
-        json_mode: Если True, модель будет возвращать только валидный JSON
 
-    Returns:
-        dict: Распарсенный JSON ответ от модели
-    """
-    api_key = os.getenv("YANDEX_API_KEY") or YANDEX_API_KEY
+def _gigachat_model() -> str:
+    return (os.getenv("GIGACHAT_MODEL") or GIGACHAT_DEFAULT_MODEL).strip() or GIGACHAT_DEFAULT_MODEL
+
+
+def _gigachat_scope() -> str:
+    return (os.getenv("GIGACHAT_SCOPE") or GIGACHAT_DEFAULT_SCOPE).strip() or GIGACHAT_DEFAULT_SCOPE
+
+
+def _gigachat_oauth_url() -> str:
+    return (os.getenv("GIGACHAT_OAUTH_URL") or GIGACHAT_OAUTH_URL).strip() or GIGACHAT_OAUTH_URL
+
+
+def _gigachat_api_url() -> str:
+    return (os.getenv("GIGACHAT_API_URL") or GIGACHAT_API_URL).strip() or GIGACHAT_API_URL
+
+
+def _gigachat_verify() -> bool | str:
+    global _SSL_WARNING_SUPPRESSED
+    ca_bundle = os.getenv("GIGACHAT_CA_BUNDLE", "").strip()
+    if ca_bundle:
+        return ca_bundle
+    verify = os.getenv("GIGACHAT_VERIFY_SSL", "false").strip().lower() in {"1", "true", "yes"}
+    if not verify and not _SSL_WARNING_SUPPRESSED:
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        _SSL_WARNING_SUPPRESSED = True
+    return verify
+
+
+def _model_uri() -> str:
+    folder_id = (os.getenv("YANDEX_FOLDER_ID") or YANDEX_FOLDER_ID or "").strip()
+    if folder_id:
+        return f"gpt://{folder_id}/yandexgpt/latest"
+    return MODEL_NAME
+
+
+def _resolve_provider() -> str | None:
+    mode = os.getenv("TASK_EVALUATION_MODE", "").strip().lower()
+    if mode in {"disabled", "off", "false", "none", "direct"}:
+        return None
+    if mode in {"gigachat", "yandex"}:
+        return mode
+    if mode:
+        raise AIAPIError(f"Неподдерживаемый TASK_EVALUATION_MODE: {mode}")
+
+    if os.getenv("TASK_CREATION_MODE", "ai").strip().lower() == "direct":
+        return None
+
+    if os.getenv("GIGACHAT_AUTH_KEY", "").strip():
+        return "gigachat"
+    if (os.getenv("YANDEX_API_KEY") or YANDEX_API_KEY or "").strip():
+        return "yandex"
+    return "gigachat"
+
+
+def _parse_model_json(content: str) -> dict:
+    cleaned = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL | re.IGNORECASE).strip()
+
+    if cleaned.startswith("```"):
+        end_marker = cleaned.find("```", 3)
+        if end_marker != -1:
+            cleaned = cleaned[3:end_marker].strip()
+        else:
+            cleaned = cleaned[3:].strip()
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:].strip()
+
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        first_brace = cleaned.find("{")
+        last_brace = cleaned.rfind("}")
+        if first_brace != -1 and last_brace > first_brace:
+            try:
+                parsed = json.loads(cleaned[first_brace : last_brace + 1])
+            except json.JSONDecodeError:
+                raise ValueError(f"Модель вернула невалидный JSON: {exc}") from exc
+        else:
+            raise ValueError(f"Модель вернула невалидный JSON: {exc}") from exc
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Модель вернула JSON, но ожидался объект")
+    return parsed
+
+
+def _prepare_openai_messages(messages: list[dict[str, Any]], json_mode: bool) -> list[dict[str, str]]:
+    prepared: list[dict[str, str]] = []
+    has_system = False
+    for msg in messages:
+        role = msg.get("role", "user")
+        text = str(msg.get("content", ""))
+        if role == "system":
+            has_system = True
+            if json_mode:
+                text = f"{text}\n\nВАЖНО: Верни ТОЛЬКО валидный JSON без дополнительного текста."
+            prepared.append({"role": "system", "content": text})
+        elif role in ("user", "assistant"):
+            prepared.append({"role": role, "content": text})
+
+    if json_mode and not has_system:
+        prepared.insert(
+            0,
+            {"role": "system", "content": "ВАЖНО: Верни ТОЛЬКО валидный JSON без дополнительного текста."},
+        )
+    return prepared
+
+
+def _get_gigachat_access_token(auth_key: str, scope: str, *, force_refresh: bool = False) -> str:
+    now = time.time()
+    with _GIGACHAT_TOKEN_LOCK:
+        cached_token = _GIGACHAT_TOKEN_CACHE["access_token"]
+        if (
+            not force_refresh
+            and cached_token
+            and _GIGACHAT_TOKEN_CACHE["auth_key"] == auth_key
+            and _GIGACHAT_TOKEN_CACHE["scope"] == scope
+            and now < float(_GIGACHAT_TOKEN_CACHE["expires_at"]) - 60.0
+        ):
+            return str(cached_token)
+
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+            "RqUID": str(uuid.uuid4()),
+            "Authorization": f"Basic {auth_key}",
+        }
+        try:
+            response = requests.post(
+                _gigachat_oauth_url(),
+                headers=headers,
+                data={"scope": scope},
+                timeout=30,
+                verify=_gigachat_verify(),
+            )
+        except requests.RequestException as exc:
+            raise AIAPIError(f"Не удалось получить OAuth-токен GigaChat: {exc}") from exc
+
+        if response.status_code == 429:
+            raise AIRateLimitError("Превышен лимит запросов к OAuth GigaChat (429)")
+        if response.status_code != 200:
+            raise AIAPIError(f"Ошибка авторизации GigaChat ({response.status_code})")
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise AIAPIError("GigaChat OAuth вернул некорректный JSON") from exc
+
+        token = payload.get("access_token") if isinstance(payload, dict) else None
+        if not token:
+            raise AIAPIError("GigaChat OAuth не вернул access_token")
+
+        raw_expires = payload.get("expires_at")
+        expires_at = time.time() + 1740.0
+        if isinstance(raw_expires, (int, float)):
+            expires_at = float(raw_expires) / 1000.0 if raw_expires > 1e12 else float(raw_expires)
+
+        _GIGACHAT_TOKEN_CACHE["access_token"] = str(token)
+        _GIGACHAT_TOKEN_CACHE["expires_at"] = expires_at
+        _GIGACHAT_TOKEN_CACHE["auth_key"] = auth_key
+        _GIGACHAT_TOKEN_CACHE["scope"] = scope
+        return str(token)
+
+
+def _extract_gigachat_content(response_data: dict[str, Any]) -> str:
+    choices = response_data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ValueError("Неожиданная структура ответа GigaChat: отсутствует поле 'choices'")
+
+    chosen = None
+    for item in choices:
+        if isinstance(item, dict) and isinstance(item.get("message"), dict):
+            if item["message"].get("role") == "assistant":
+                chosen = item["message"]
+                break
+    if chosen is None and isinstance(choices[0], dict):
+        chosen = choices[0].get("message")
+
+    if not isinstance(chosen, dict):
+        raise ValueError("Неожиданная структура ответа GigaChat: отсутствует 'message'")
+
+    content = chosen.get("content")
+    if isinstance(content, list):
+        parts = [str(part.get("text", "")) for part in content if isinstance(part, dict)]
+        content = "".join(parts)
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Получен пустой ответ от GigaChat API")
+    return content
+
+
+def _call_gigachat_with_messages(
+    messages: list,
+    temperature: float = 0.3,
+    max_tokens: int = 2048,
+    json_mode: bool = False,
+) -> tuple[dict, str]:
+    auth_key = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
+    if not auth_key:
+        raise AIAPIError(
+            "GIGACHAT_AUTH_KEY не задан. AI-анализ недоступен, остальные функции платформы работают."
+        )
+
+    model = _gigachat_model()
+    scope = _gigachat_scope()
+    payload = {
+        "model": model,
+        "messages": _prepare_openai_messages(messages, json_mode=json_mode),
+        "temperature": max(0.01, float(temperature)),
+        "max_tokens": int(max_tokens),
+        "stream": False,
+    }
+
+    max_retries = 3
+    retry_delay = 2
+    refreshed_on_401 = False
+
+    for attempt in range(max_retries):
+        try:
+            access_token = _get_gigachat_access_token(auth_key, scope, force_refresh=refreshed_on_401)
+            headers = {
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            with _GIGACHAT_REQUEST_LOCK:
+                response = requests.post(
+                    _gigachat_api_url(),
+                    headers=headers,
+                    json=payload,
+                    timeout=60,
+                    verify=_gigachat_verify(),
+                )
+
+            if response.status_code == 401 and not refreshed_on_401:
+                refreshed_on_401 = True
+                _clear_gigachat_token_cache()
+                continue
+
+            if response.status_code != 200:
+                print(f"GigaChat API error {response.status_code}: {response.text[:500]}")
+                response.raise_for_status()
+
+            if not response.text or not response.text.strip():
+                raise ValueError("Получен пустой ответ от GigaChat API")
+
+            try:
+                response_data = response.json()
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Некорректный JSON ответ от GigaChat API: {exc}") from exc
+
+            content = _extract_gigachat_content(response_data)
+            if json_mode:
+                return _parse_model_json(content), model
+            return {"content": content}, model
+
+        except requests.exceptions.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 429:
+                if attempt < max_retries - 1:
+                    time.sleep(retry_delay * (attempt + 1))
+                else:
+                    raise AIRateLimitError(
+                        f"GigaChat API rate limit exceeded after {max_retries} attempts"
+                    ) from exc
+            elif status_code is not None and 400 <= status_code < 500:
+                raise AIAPIError(f"GigaChat API error {status_code}") from exc
+            else:
+                if attempt < max_retries - 1:
+                    time.sleep(retry_delay * (attempt + 1))
+                else:
+                    raise AIAPIError(
+                        f"GigaChat API error {status_code} after {max_retries} attempts"
+                    ) from exc
+        except (AIRateLimitError, AIAPIError, ValueError):
+            raise
+        except Exception as exc:
+            if attempt < max_retries - 1:
+                print(f"Error calling GigaChat API (attempt {attempt + 1}/{max_retries}): {exc}")
+                time.sleep(retry_delay)
+            else:
+                raise AIAPIError(f"Ошибка соединения с GigaChat API: {exc}") from exc
+
+    raise AIAPIError("GigaChat API не вернул ответ")
+
+
+def _call_yandex_with_messages(
+    messages: list,
+    temperature: float = 0.3,
+    max_tokens: int = 5000,
+    json_mode: bool = False,
+) -> tuple[dict, str]:
+    api_key = (os.getenv("YANDEX_API_KEY") or YANDEX_API_KEY or "").strip()
     if not api_key:
-        raise YandexAPIError(
+        raise AIAPIError(
             "YANDEX_API_KEY не задан. AI-анализ недоступен, остальные функции платформы работают."
         )
 
-    # Формируем заголовки для HTTP запроса с авторизацией
     headers = {
-        "Authorization": f"Api-Key {api_key}",  # Api-Key токен для аутентификации
-        "Content-Type": "application/json"  # Указываем, что отправляем JSON
+        "Authorization": f"Api-Key {api_key}",
+        "Content-Type": "application/json",
     }
 
-    # Преобразуем messages в формат Yandex Cloud API
-    # Yandex Cloud использует формат с modelUri и completionOptions
-    system_message = None
-    user_messages = []
-
+    yandex_messages: list[dict[str, str]] = []
+    has_system = False
     for msg in messages:
-        if msg["role"] == "system":
-            system_message = msg["content"]
-        elif msg["role"] == "user":
-            user_messages.append(msg["content"])
-        elif msg["role"] == "assistant":
-            user_messages.append(msg["content"])
+        role = msg.get("role", "user")
+        text = str(msg.get("content", ""))
+        if role == "system":
+            has_system = True
+            if json_mode:
+                text = f"{text}\n\nВАЖНО: Верни ТОЛЬКО валидный JSON без дополнительного текста."
+            yandex_messages.append({"role": "system", "text": text})
+        elif role in ("user", "assistant"):
+            yandex_messages.append({"role": role, "text": text})
 
-    # Объединяем системный промпт с пользовательскими сообщениями
-    if system_message:
-        full_text = f"{system_message}\n\n" + "\n".join(user_messages)
-    else:
-        full_text = "\n".join(user_messages)
+    if json_mode and not has_system:
+        yandex_messages.insert(
+            0,
+            {"role": "system", "text": "ВАЖНО: Верни ТОЛЬКО валидный JSON без дополнительного текста."},
+        )
 
-    # Если требуется JSON режим, добавляем инструкцию в системный промпт
-    if json_mode and system_message:
-        # Добавляем инструкцию о JSON формате в начало системного промпта
-        full_text = system_message + "\n\nВАЖНО: Верни ТОЛЬКО валидный JSON без дополнительного текста.\n\n" + "\n".join(
-            user_messages)
-    elif json_mode and not system_message:
-        # Если нет системного промпта, но нужен JSON режим, добавляем инструкцию в начало
-        full_text = "ВАЖНО: Верни ТОЛЬКО валидный JSON без дополнительного текста.\n\n" + full_text
-
-    # Формируем тело запроса в формате Yandex Cloud API
+    model_uri = _model_uri()
     payload = {
-        "modelUri": MODEL_NAME,  # URI модели в формате gpt://folder-id/model/version
+        "modelUri": model_uri,
         "completionOptions": {
-            "stream": False,  # Отключаем потоковую передачу
-            "temperature": temperature,  # Степень случайности в ответах модели
-            "maxTokens": int(max_tokens)  # Лимит токенов для ответа (гарантируем int)
+            "stream": False,
+            "temperature": temperature,
+            "maxTokens": int(max_tokens),
         },
-        "messages": [
-            {
-                "role": "user",
-                "text": full_text
-            }
-        ]
+        "messages": yandex_messages,
     }
 
-    # Параметры для механизма повторных попыток
-    max_retries = 3  # Максимальное количество попыток запроса
-    retry_delay = 2  # Начальная задержка в секундах между попытками
+    max_retries = 3
+    retry_delay = 2
 
-    # Цикл повторных попыток
     for attempt in range(max_retries):
         try:
-            # Выполняем POST запрос к Yandex Cloud API
             response = requests.post(YANDEX_API_URL, headers=headers, json=payload, timeout=30)
-
-            # Проверяем статус ответа
             if response.status_code != 200:
-                # Логируем детали ошибки для отладки
                 print(f"Yandex Cloud API error {response.status_code}: {response.text[:500]}")
                 response.raise_for_status()
 
-            # Проверяем, что ответ не пустой
             if not response.text or not response.text.strip():
                 raise ValueError("Получен пустой ответ от Yandex Cloud API")
 
-            # Извлекаем текстовый контент ответа из формата Yandex Cloud API
             try:
                 response_data = response.json()
-            except json.JSONDecodeError as e:
-                # Если ответ не JSON, выводим его для отладки
-                print(f"Ошибка парсинга JSON ответа. Статус: {response.status_code}")
-                print(f"Тело ответа (первые 500 символов): {response.text[:500]}")
-                raise ValueError(f"Некорректный JSON ответ от API: {str(e)}") from e
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Некорректный JSON ответ от API: {exc}") from exc
 
-            # Проверяем структуру ответа
             if "result" not in response_data:
-                print(f"Неожиданная структура ответа: {response_data}")
-                raise ValueError(f"Неожиданная структура ответа от API: отсутствует поле 'result'")
+                raise ValueError("Неожиданная структура ответа от API: отсутствует поле 'result'")
 
-            if "alternatives" not in response_data["result"] or len(response_data["result"]["alternatives"]) == 0:
-                print(f"Неожиданная структура ответа: {response_data}")
-                raise ValueError(f"Неожиданная структура ответа от API: отсутствуют альтернативы")
+            alternatives = response_data["result"].get("alternatives") or []
+            if not alternatives:
+                raise ValueError("Неожиданная структура ответа от API: отсутствуют альтернативы")
 
-            content = response_data["result"]["alternatives"][0]["message"]["text"]
-
-            # Если требуется JSON режим, парсим JSON
+            content = alternatives[0]["message"]["text"]
             if json_mode:
-                try:
-                    # Очищаем ответ от markdown код-блоков (```json ... ``` или ``` ... ```)
-                    cleaned_content = content.strip()
+                return _parse_model_json(content), model_uri
+            return {"content": content}, model_uri
 
-                    # Убираем markdown код-блоки, если они есть
-                    if cleaned_content.startswith("```"):
-                        # Находим первую закрывающую ```
-                        end_marker = cleaned_content.find("```", 3)
-                        if end_marker != -1:
-                            # Извлекаем содержимое между маркерами
-                            cleaned_content = cleaned_content[3:end_marker].strip()
-                            # Убираем возможный префикс "json" после первой ```
-                            if cleaned_content.startswith("json"):
-                                cleaned_content = cleaned_content[4:].strip()
-                        else:
-                            # Если закрывающего маркера нет, просто убираем открывающий
-                            cleaned_content = cleaned_content[3:].strip()
-                            if cleaned_content.startswith("json"):
-                                cleaned_content = cleaned_content[4:].strip()
-
-                    # Если ответ обрезан (не заканчивается на } или ]), пытаемся найти последний валидный JSON объект
-                    if not (cleaned_content.endswith("}") or cleaned_content.endswith("]")):
-                        # Пытаемся найти последнюю закрывающую скобку
-                        last_brace = cleaned_content.rfind("}")
-                        last_bracket = cleaned_content.rfind("]")
-                        if last_brace > last_bracket and last_brace > 0:
-                            # Пробуем обрезать до последней закрывающей скобки
-                            potential_json = cleaned_content[:last_brace + 1]
-                            try:
-                                # Проверяем, валиден ли обрезанный JSON
-                                test_parse = json.loads(potential_json)
-                                cleaned_content = potential_json
-                            except:
-                                pass  # Если не получилось, используем оригинальный
-
-                    # Парсим очищенный JSON
-                    return json.loads(cleaned_content)
-                except json.JSONDecodeError as e:
-                    print(f"Ошибка парсинга JSON из ответа модели.")
-                    print(f"Исходный ответ (первые 500 символов): {content[:500]}")
-                    print(
-                        f"Очищенный ответ (первые 500 символов): {cleaned_content[:500] if 'cleaned_content' in locals() else 'N/A'}")
-                    print(f"Ошибка: {str(e)}")
-                    raise ValueError(f"Модель вернула невалидный JSON: {str(e)}") from e
-            else:
-                # Возвращаем как обычный текст (но для совместимости с существующим кодом возвращаем dict)
-                return {"content": content}
-        except requests.exceptions.HTTPError as e:
-            # Обрабатываем HTTP ошибки (например, 429 Too Many Requests)
-            if e.response.status_code == 429:
+        except requests.exceptions.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 429:
                 if attempt < max_retries - 1:
-                    # Если превышен rate limit и есть еще попытки
-                    wait_time = retry_delay * (attempt + 1)  # Увеличиваем время ожидания с каждой попыткой
-                    print(f"Rate limit exceeded, waiting {wait_time}s before retry {attempt + 2}/{max_retries}")
-                    time.sleep(wait_time)  # Ждем перед следующей попыткой
+                    time.sleep(retry_delay * (attempt + 1))
                 else:
-                    # Если попытки исчерпаны, пробрасываем специальное исключение для rate limit
-                    raise YandexRateLimitError(
-                        f"Yandex Cloud API rate limit exceeded after {max_retries} attempts") from e
+                    raise AIRateLimitError(
+                        f"Yandex Cloud API rate limit exceeded after {max_retries} attempts"
+                    ) from exc
+            elif status_code is not None and 400 <= status_code < 500:
+                raise AIAPIError(f"Yandex Cloud API error {status_code}") from exc
             else:
-                # Для других HTTP ошибок пробрасываем общее исключение
                 if attempt < max_retries - 1:
-                    wait_time = retry_delay * (attempt + 1)
-                    print(
-                        f"HTTP error {e.response.status_code}, waiting {wait_time}s before retry {attempt + 2}/{max_retries}")
-                    time.sleep(wait_time)
+                    time.sleep(retry_delay * (attempt + 1))
                 else:
-                    raise YandexAPIError(
-                        f"Yandex Cloud API error {e.response.status_code} after {max_retries} attempts") from e
-        except Exception as e:
-            # Обрабатываем любые другие ошибки (сетевые, таймауты и т.д.)
+                    raise AIAPIError(
+                        f"Yandex Cloud API error {status_code} after {max_retries} attempts"
+                    ) from exc
+        except ValueError:
+            raise
+        except Exception as exc:
             if attempt < max_retries - 1:
-                # Если есть еще попытки, логируем ошибку и повторяем
-                print(f"Error calling Yandex Cloud API (attempt {attempt + 1}/{max_retries}): {e}")
-                time.sleep(retry_delay)  # Ждем перед следующей попыткой
+                print(f"Error calling Yandex Cloud API (attempt {attempt + 1}/{max_retries}): {exc}")
+                time.sleep(retry_delay)
             else:
-                # Если попытки исчерпаны, пробрасываем ошибку дальше
-                raise
+                raise AIAPIError(f"Ошибка соединения с Yandex Cloud API: {exc}") from exc
+
+    raise AIAPIError("Yandex Cloud API не вернул ответ")
+
+
+def _call_llm_with_messages(
+    messages: list,
+    *,
+    temperature: float = 0.3,
+    max_tokens: int = 2048,
+    json_mode: bool = False,
+    provider: str | None = None,
+) -> tuple[dict, str]:
+    chosen = provider or _resolve_provider() or "gigachat"
+    if chosen == "yandex":
+        return _call_yandex_with_messages(
+            messages, temperature=temperature, max_tokens=max_tokens, json_mode=json_mode
+        )
+    return _call_gigachat_with_messages(
+        messages, temperature=temperature, max_tokens=max_tokens, json_mode=json_mode
+    )
 
 
 def task_evaluation_enabled() -> bool:
-    mode = os.getenv("TASK_EVALUATION_MODE", "").strip().lower()
-    if mode:
-        return mode == "yandex"
-    return os.getenv("TASK_CREATION_MODE", "ai").strip().lower() != "direct"
+    return _resolve_provider() is not None
 
 
 def direct_task_points() -> int:
@@ -265,21 +496,9 @@ def direct_task_points() -> int:
 
 
 def analyze_task(title: str, description: str = "", *, generate_details: bool = False) -> Dict[str, Any]:
-    """
-    Оценивает сложность выполнения задачи с помощью AI.
-
-    Args:
-        title: Название задачи
-        description: Описание задачи (опционально)
-
-    Returns:
-        Dict с полями:
-            - estimated_points: Оценка сложности (1-100)
-            - explanation: Обоснование оценки
-            - model_used: Название использованной модели
-            - confidence: Уверенность модели в оценке (0.0-1.0)
-    """
-    if not task_evaluation_enabled():
+    """Оценивает сложность выполнения задачи с помощью AI."""
+    provider = _resolve_provider()
+    if provider is None:
         return {
             "estimated_points": direct_task_points(),
             "explanation": "Фиксированные баллы тестового режима.",
@@ -287,7 +506,6 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
             "confidence": 1.0,
         }
 
-    # Системный промпт - инструкция для модели по оценке сложности задач
     system_prompt = f"""Ты — эксперт по оценке задач для геймификации.
 Оцени сложность ВЫПОЛНЕНИЯ задачи (не срочность и не важность!) по шкале от 1 до 100:
 
@@ -321,7 +539,7 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
 }}
 
 Примеры:
-{COMPLEXITY_EXAMPLES}"""  # Вставляем примеры из файла для few-shot learning
+{COMPLEXITY_EXAMPLES}"""
 
     if generate_details:
         system_prompt += """
@@ -332,34 +550,28 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
 Описание должно дополнять название. Не повторяй заголовок отдельной строкой и не начинай с «Выполнить задачу».
 Сохрани исходный смысл. Не придумывай требования, сроки и цифры, которых нет в запросе."""
 
-    # Промпт пользователя - данные задачи для оценки
     user_prompt = f"Название: {title}\nОписание: {description}"
 
     try:
-        # Формируем массив сообщений: системная инструкция + запрос
         messages = [
-            {"role": "system", "content": system_prompt},  # Роль и поведение AI
-            {"role": "user", "content": user_prompt}  # Данные для анализа
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
         ]
-        # Вызываем API с низкой temperature для более детерминированных оценок
-        # Увеличиваем max_tokens для полных ответов (модель может оборачивать JSON в markdown)
-        data = _call_yandex_with_messages(messages, temperature=0.2, max_tokens=1000, json_mode=True)
+        data, model_used = _call_llm_with_messages(
+            messages, temperature=0.2, max_tokens=2048, json_mode=True, provider=provider
+        )
 
-        # Проверяем, является ли задача бессмысленной (estimated_points = null)
         estimated_points = data.get("estimated_points")
         if estimated_points is None:
-            # Задача бессмысленна - возвращаем специальное значение
             return {
-                "estimated_points": None,  # None означает бессмысленную задачу
+                "estimated_points": None,
                 "explanation": str(data.get("explanation", "Задача бессмысленна")),
-                "model_used": MODEL_NAME,
+                "model_used": model_used,
                 "confidence": float(data.get("confidence", 1.0)),
-                "is_meaningless": True  # Флаг для идентификации бессмысленных задач
+                "is_meaningless": True,
             }
 
-        # Извлекаем и нормализуем оценку сложности (гарантируем диапазон 1-100)
         points = max(1, min(100, int(estimated_points)))
-        # Извлекаем и нормализуем уверенность модели (гарантируем диапазон 0.0-1.0)
         conf = max(0.0, min(1.0, float(data.get("confidence", 0.7))))
 
         details = {}
@@ -367,7 +579,7 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
             generated_title = data.get("title")
             generated_description = data.get("description")
             if not isinstance(generated_title, str) or not isinstance(generated_description, str):
-                raise YandexAPIError("YandexGPT не вернул название и описание задачи")
+                raise AIAPIError("AI-модель не вернула название и описание задачи")
             generated_title = generated_title.strip()
             generated_description = generated_description.strip()
             title_text = " ".join(generated_title.lower().strip(' .!?«»"').split())
@@ -379,71 +591,49 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
                 or title_text == description_text
                 or description_text.startswith("выполнить задачу")
             ):
-                raise YandexAPIError("YandexGPT вернул некорректное название или описание задачи")
+                raise AIAPIError("AI-модель вернула некорректное название или описание задачи")
             details = {"title": generated_title, "description": generated_description}
 
-        # Возвращаем структурированный результат анализа
         return {
             **details,
-            "estimated_points": points,  # Оценка сложности
-            "explanation": str(data.get("explanation", "Оценка по умолчанию")),  # Обоснование
-            "model_used": MODEL_NAME,  # Какая модель использовалась
-            "confidence": conf  # Уверенность модели в оценке
+            "estimated_points": points,
+            "explanation": str(data.get("explanation", "Оценка по умолчанию")),
+            "model_used": model_used,
+            "confidence": conf,
         }
 
-    except (YandexRateLimitError, YandexAPIError) as e:
-        # Пробрасываем ошибки API дальше, чтобы они могли быть обработаны на уровне API
-        # Это позволит тестам фиксировать ошибки rate limit
+    except (AIRateLimitError, AIAPIError):
         raise
-    except Exception as e:
-        # В случае других ошибок (парсинг, сеть и т.д.) возвращаем дефолтные значения
-        if os.getenv("TASK_EVALUATION_MODE", "").strip().lower() == "yandex":
-            raise YandexAPIError("Не удалось получить оценку задачи от YandexGPT") from e
-        print(f"analyze_task error: {e}")
+    except Exception as exc:
+        if os.getenv("TASK_EVALUATION_MODE", "").strip().lower() in {"gigachat", "yandex"}:
+            raise AIAPIError("Не удалось получить оценку задачи от AI-сервиса") from exc
+        print(f"analyze_task error: {exc}")
         return {
-            "estimated_points": 50,  # Средняя сложность по умолчанию
+            "estimated_points": 50,
             "explanation": "Ошибка анализа задачи. Использовано значение по умолчанию.",
-            "model_used": "fallback",  # Указываем что это fallback значение
-            "confidence": 0.0  # Нулевая уверенность при ошибке
+            "model_used": "fallback",
+            "confidence": 0.0,
         }
 
 
 def analyze_task_with_commands(
-        user_message: str,
-        available_statuses: list = None,
-        available_tags: list = None
+    user_message: str,
+    available_statuses: list = None,
+    available_tags: list = None,
 ) -> dict:
-    """
-    Парсит естественный язык и преобразует его в структурированную команду создания задачи.
-    Также автоматически оценивает сложность задачи с помощью AI.
+    """Парсит естественный язык и преобразует его в команду создания задачи с оценкой сложности."""
+    del available_statuses, available_tags
 
-    Args:
-        user_message: Сообщение пользователя на естественном языке
-        available_statuses: Список доступных статусов (не используется, есть фиксированный список)
-        available_tags: Список доступных тегов (не используется, есть фиксированный список)
-
-    Returns:
-        Dict с полями:
-            - reply: Текстовый ответ пользователю
-            - commands: Массив команд для выполнения (обычно create_task)
-    """
-
-    # Фиксированный список тегов срочности для задач
-    FIXED_TAGS = ["несрочно", "срочно", "очень срочно"]
-    # Фиксированный список возможных статусов задач
-    FIXED_STATUSES = [
+    fixed_tags = ["несрочно", "срочно", "очень срочно"]
+    fixed_statuses = [
         {"code": "todo", "name": "К выполнению"},
         {"code": "in_progress", "name": "В работе"},
-        {"code": "done", "name": "Выполнено"}
+        {"code": "done", "name": "Выполнено"},
     ]
-    # Извлекаем только коды статусов для валидации
-    status_codes = [s["code"] for s in FIXED_STATUSES]
-    # Форматируем список статусов для промпта (код + название)
-    status_str = ", ".join([f"{s['code']} ({s['name']})" for s in FIXED_STATUSES])
-    # Форматируем список тегов для промпта
-    tags_str = ", ".join(FIXED_TAGS)
+    status_codes = [s["code"] for s in fixed_statuses]
+    status_str = ", ".join([f"{s['code']} ({s['name']})" for s in fixed_statuses])
+    tags_str = ", ".join(fixed_tags)
 
-    # Детальный системный промпт с правилами парсинга естественного языка в структурированные команды
     system_prompt = f"""Ты — строгий ассистент для создания задач. Всегда возвращай ТОЛЬКО корректный JSON без пояснений.
 
 ДОСТУПНЫЕ СТАТУСЫ (используй ТОЛЬКО code из списка):
@@ -487,62 +677,44 @@ def analyze_task_with_commands(
 
 Формат ответа СТРОГО как в примерах. Никаких отклонений!
 
-{TASK_EXAMPLES}"""  # Вставляем примеры из файла для обучения модели правильному формату ответа
+{TASK_EXAMPLES}"""
 
     try:
-        # Формируем сообщения: системная инструкция + запрос пользователя
         messages = [
-            {"role": "system", "content": system_prompt},  # Инструкция как парсить задачи
-            {"role": "user", "content": user_message}  # Сообщение пользователя для парсинга
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
         ]
-        # Вызываем API с очень низкой temperature для максимально детерминированного парсинга
-        # Увеличиваем max_tokens для больших JSON ответов (модель может оборачивать JSON в markdown)
-        raw_data = _call_yandex_with_messages(messages, temperature=0.05, max_tokens=3000, json_mode=True)
+        raw_data, _ = _call_llm_with_messages(
+            messages, temperature=0.05, max_tokens=3000, json_mode=True
+        )
 
-        # Извлекаем текстовый ответ для пользователя
         reply = raw_data.get("reply", "Готов помочь!")
-        # Извлекаем массив команд (обычно одна команда create_task)
         commands = raw_data.get("commands", [])
 
-        # ВАЖНО: Для каждой команды создания задачи добавляем оценку сложности
         valid_commands = []
         for cmd in commands:
-            if cmd.get("action") == "create_task":  # Проверяем что это команда создания задачи
-                task_data = cmd.get("task_data", {})  # Получаем данные задачи
-                title = task_data.get("title", "")  # Название задачи
-                description = task_data.get("description", "")  # Описание задачи
-                # Вызываем AI для оценки сложности (второй запрос к API)
+            if cmd.get("action") == "create_task":
+                task_data = cmd.get("task_data", {})
+                title = task_data.get("title", "")
+                description = task_data.get("description", "")
                 complexity = analyze_task(title, description)
-                # Проверяем, является ли задача бессмысленной
                 if complexity.get("estimated_points") is None or complexity.get("is_meaningless"):
-                    # Если задача бессмысленная, пропускаем команду и возвращаем сообщение об ошибке
                     return {
                         "reply": f"Задача бессмысленна или неконкретна: {complexity.get('explanation', 'Не удалось оценить задачу')}",
-                        "commands": []
+                        "commands": [],
                     }
-                # Добавляем оценку сложности в данные задачи
                 task_data["estimated_points"] = complexity["estimated_points"]
                 valid_commands.append(cmd)
             else:
                 valid_commands.append(cmd)
 
-        # Обновляем список команд только валидными
-        commands = valid_commands
+        return {"reply": reply, "commands": valid_commands}
 
-        # Возвращаем структурированный ответ с командами
-        return {
-            "reply": reply,  # Текстовый ответ пользователю
-            "commands": commands  # Массив команд для выполнения
-        }
-
-    except (YandexRateLimitError, YandexAPIError) as e:
-        # Пробрасываем ошибки API дальше, чтобы они могли быть обработаны на уровне API
-        # Это позволит тестам фиксировать ошибки rate limit
+    except (AIRateLimitError, AIAPIError):
         raise
-    except Exception as e:
-        # В случае других ошибок возвращаем безопасный ответ без команд
-        print(f"analyze_task_with_commands error: {e}")
+    except Exception as exc:
+        print(f"analyze_task_with_commands error: {exc}")
         return {
-            "reply": "Извините, не удалось обработать ваш запрос.",  # Сообщение об ошибке
-            "commands": []  # Пустой массив команд
+            "reply": "Извините, не удалось обработать ваш запрос.",
+            "commands": [],
         }

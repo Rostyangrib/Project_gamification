@@ -66,7 +66,7 @@ def _resolve_moodle(creds: MoodleCredentials) -> tuple[str, str]:
             creds.password,
             service=creds.service,
         )
-        return creds.url.rstrip("/"), token
+        return moodle_client._base_url(creds.url), token
     except moodle_client.MoodleClientError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -82,6 +82,8 @@ def _get_employee(db: Session, user_id: int) -> User:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сотрудник не найден")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Сотрудник неактивен")
+    if user.role == UserRole.GUEST:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Гостевая учётная запись недоступна для Moodle")
     return user
 
 
@@ -138,7 +140,7 @@ def create_service(
     db: Session = Depends(get_db),
     _: User = Depends(require_manager),
 ) -> ExternalServiceResponse:
-    url = body.url.strip().rstrip("/")
+    url = moodle_client._base_url(body.url)
     name = body.name.strip() or url
     token = body.token.strip()
     login = body.login.strip()
@@ -158,7 +160,7 @@ def create_service(
     if existing:
         existing.name = name
         existing.token = token
-        existing.login = login
+        existing.login = login if not token else ""
         existing.password = password if not token else ""
         existing.service = service_shortname
         db.commit()
@@ -169,7 +171,7 @@ def create_service(
         name=name,
         url=url,
         token=token,
-        login=login,
+        login=login if not token else "",
         password=password if not token else "",
         service=service_shortname,
     )
@@ -187,8 +189,20 @@ def update_service(
     _: User = Depends(require_manager),
 ) -> ExternalServiceResponse:
     service = _get_service(db, service_id)
-    url = body.url.strip().rstrip("/")
+    url = moodle_client._base_url(body.url)
     name = body.name.strip() or url
+
+    conflict = db.scalar(
+        select(ExternalService).where(
+            ExternalService.url == url,
+            ExternalService.id != service_id,
+        )
+    )
+    if conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Сервис с таким URL уже существует",
+        )
 
     new_token = body.token.strip()
     new_login = body.login.strip()
@@ -197,7 +211,7 @@ def update_service(
 
     if new_token:
         token = new_token
-        login = new_login or service.login
+        login = ""
         password = ""
     elif new_login and new_password:
         token = ""
@@ -207,6 +221,11 @@ def update_service(
         token = ""
         login = new_login
         password = service.password
+    elif new_login and not new_password and (service.token or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Для переключения на авторизацию по логину укажите пароль",
+        )
     else:
         token = service.token or ""
         login = new_login or (service.login or "")
@@ -231,22 +250,10 @@ def update_service(
     )
     _resolve_moodle(creds)
 
-    conflict = db.scalar(
-        select(ExternalService).where(
-            ExternalService.url == url,
-            ExternalService.id != service_id,
-        )
-    )
-    if conflict:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Сервис с таким URL уже существует",
-        )
-
     service.name = name
     service.url = url
     service.token = token if has_token else ""
-    service.login = login if not has_token else (login or "")
+    service.login = login if not has_token else ""
     service.password = password if not has_token else ""
     service.service = service_shortname
     db.commit()

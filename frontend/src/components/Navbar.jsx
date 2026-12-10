@@ -104,21 +104,6 @@ function AppSidebar({ mobile = false, onClose, closeButtonRef }) {
   );
 }
 
-function LegacyNavbar() {
-  const { isAuthenticated, logout } = useAuth();
-  const { theme, toggleTheme } = useTheme();
-  const navigate = useNavigate();
-  return (
-    <nav className={styles.legacyNav} aria-label="Основная навигация">
-      <Link to="/">Главная</Link><span />
-      <button type="button" onClick={toggleTheme}>{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</button>
-      {isAuthenticated
-        ? <button type="button" onClick={() => { logout(); navigate('/login'); }}>Выйти</button>
-        : <button type="button" onClick={() => navigate('/login')}>Войти</button>}
-    </nav>
-  );
-}
-
 export default function Navbar() {
   const { isAuthenticated, user } = useAuth();
   const location = useLocation();
@@ -162,8 +147,7 @@ export default function Navbar() {
     };
   }, [open]);
 
-  if (location.pathname === '/login') return null;
-  if (!isAuthenticated) return <LegacyNavbar />;
+  if (!isAuthenticated || location.pathname === '/login') return null;
 
   return (
     <>

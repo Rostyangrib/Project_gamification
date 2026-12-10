@@ -1,17 +1,18 @@
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.orm import Session
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
-import os
+from sqlalchemy.orm import Session
 
-from db import get_db
+from auth import get_jwt_algorithm, get_jwt_secret
 from database import User
+from db import get_db
 
 security = HTTPBearer()
 
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -21,34 +22,35 @@ def get_current_user(
     try:
         payload = jwt.decode(
             credentials.credentials,
-            os.getenv("SECRET_KEY"),
-            algorithms=[os.getenv("ALGORITHM", "HS256")]
+            get_jwt_secret(),
+            algorithms=[get_jwt_algorithm()],
         )
-        user_id = payload.get("sub")
-        role = payload.get("role")
-        if user_id is None or role is None:
+        raw_user_id = payload.get("sub")
+        if raw_user_id is None:
             raise credentials_exception
-    except JWTError:
+        user_id = int(raw_user_id)
+    except (JWTError, RuntimeError, TypeError, ValueError):
         raise credentials_exception
 
     user = db.query(User).filter(User.id == user_id).first()
-    if user is None:
+    if user is None or not user.is_active:
         raise credentials_exception
-    return {"user": user, "role": role}
+    return {"user": user, "role": user.role}
 
 
 def require_admin(current_user: dict = Depends(get_current_user)):
     if current_user["role"] != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Требуются права администратора"
+            detail="Требуются права администратора",
         )
     return current_user
 
+
 def require_manager(current_user: dict = Depends(get_current_user)):
-    if current_user["role"] not in ["admin", "manager"]:
+    if current_user["role"] not in ("admin", "manager"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Требуются права менеджера или администратора"
+            detail="Требуются права менеджера или администратора",
         )
     return current_user

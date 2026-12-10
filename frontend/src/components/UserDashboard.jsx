@@ -15,8 +15,8 @@ import {
   taskPath,
   taskDate,
 } from '../utils/dashboard.js';
-import { getCalendarStatusStyle } from '../utils/taskStatusSemantics.js';
-import { CheckIcon, ChevronIcon, CloseIcon, ExternalIcon, StarIcon, TrophyIcon, UsersIcon } from './DashboardIcons.jsx';
+import { getCalendarStatusStyle, normalizeTaskStatusCode } from '../utils/taskStatusSemantics.js';
+import { CheckIcon, ChevronIcon, CloseIcon, StarIcon, TrophyIcon, UsersIcon } from './DashboardIcons.jsx';
 import styles from '../styles/UserDashboard.module.css';
 
 const fullDateFormatter = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -72,18 +72,21 @@ function Countdown({ endDate, state }) {
       <span className={styles.countdownTitle}>{state === 'upcoming' ? 'До начала' : 'До окончания'}</span>
       <div className={styles.countdownValues}>
         {[
-          [parts.days, 'дней'], [parts.hours, 'часа'], [parts.minutes, 'минут'], [parts.seconds, 'секунд'],
-        ].map(([value, label]) => <div key={label}><strong>{padNumber(value)}</strong><span>{label}</span></div>)}
+          [parts.days, pluralizeWord(parts.days, ['день', 'дня', 'дней']), 'd'],
+          [parts.hours, pluralizeWord(parts.hours, ['час', 'часа', 'часов']), 'h'],
+          [parts.minutes, pluralizeWord(parts.minutes, ['минута', 'минуты', 'минут']), 'm'],
+          [parts.seconds, pluralizeWord(parts.seconds, ['секунда', 'секунды', 'секунд']), 's'],
+        ].map(([value, label, key]) => <div key={key}><strong>{padNumber(value)}</strong><span>{label}</span></div>)}
       </div>
     </div>
   );
 }
 
-function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, onComplete, isCompleting, panelError, panelSuccess }) {
+function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, onComplete, isCompleting, panelError }) {
   const status = statuses.get(String(task?.status_id));
   const points = task?.estimated_points;
   const hasPoints = Number.isFinite(points);
-  const statusCode = status?.code;
+  const statusCode = normalizeTaskStatusCode(status?.code);
   const isPending = statusCode === 'hold done';
   const isCompleted = statusCode === 'done';
   const isWasted = statusCode === 'wasted';
@@ -161,11 +164,6 @@ function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, 
                 <span>{panelError}</span>
               </div>
             )}
-            {panelSuccess && (
-              <div className={styles.panelAlertSuccess} role="status">
-                <span>{panelSuccess}</span>
-              </div>
-            )}
           </article>
           {dayTasks.length > 1 && (
             <div className={styles.otherTasks}>
@@ -207,7 +205,6 @@ export default function UserDashboard() {
   const [error, setError] = useState('');
   const [completingTaskId, setCompletingTaskId] = useState(null);
   const [panelError, setPanelError] = useState('');
-  const [panelSuccess, setPanelSuccess] = useState('');
 
   useEffect(() => {
     if (!isAuthenticated) navigate('/login', { replace: true });
@@ -269,14 +266,12 @@ export default function UserDashboard() {
 
   useEffect(() => {
     setPanelError('');
-    setPanelSuccess('');
   }, [selectedTaskId, selectedDateKey]);
 
   const handleCompleteTask = async (taskToComplete) => {
     if (!taskToComplete?.id) return;
     setCompletingTaskId(taskToComplete.id);
     setPanelError('');
-    setPanelSuccess('');
     try {
       if (competition?.start_date) {
         const startDate = new Date(competition.start_date);
@@ -288,8 +283,8 @@ export default function UserDashboard() {
         }
       }
 
-      const holdStatus = statuses.find((s) => s.code === 'hold done');
-      const doneStatus = statuses.find((s) => s.code === 'done');
+      const holdStatus = statuses.find((s) => normalizeTaskStatusCode(s.code) === 'hold done');
+      const doneStatus = statuses.find((s) => normalizeTaskStatusCode(s.code) === 'done');
       const targetStatus = holdStatus || doneStatus;
       if (!targetStatus) {
         throw new Error('Статус "Ожидает подтверждения" не найден в системе');
@@ -309,7 +304,11 @@ export default function UserDashboard() {
     }
   };
 
-  const myIndex = leaderboard.findIndex((entry) => entry.first_name === user?.first_name && entry.last_name === user?.last_name);
+  const myIndex = leaderboard.findIndex((entry) =>
+    entry.user_id != null && user?.id != null
+      ? Number(entry.user_id) === Number(user.id)
+      : entry.first_name === user?.first_name && entry.last_name === user?.last_name
+  );
   const myScore = myIndex >= 0 ? Number(leaderboard[myIndex].score) : null;
   const state = competitionState(competition);
   const progress = competitionProgress(competition);
@@ -350,7 +349,7 @@ export default function UserDashboard() {
       <div className={styles.metricsRow}>
         <MetricCard icon="Star" label="Мои баллы" value={myScore} loading={statsLoading} error={error}/>
         <MetricCard icon="Trophy" label="Моё место" value={myIndex >= 0 ? myIndex + 1 : null} loading={statsLoading} error={error}/>
-        <MetricCard icon="Users" label="Участников" value={leaderboard.length || null} loading={statsLoading} error={error}/>
+        <MetricCard icon="Users" label="Участников" value={selectedCompetitionId ? leaderboard.length : null} loading={statsLoading} error={error}/>
         <button className={styles.ratingButton} disabled={!selectedCompetitionId || statsLoading} onClick={() => navigate(leaderboardPath(selectedCompetitionId))}>Открыть полный рейтинг <ChevronIcon size={21}/></button>
       </div>
 
@@ -372,17 +371,30 @@ export default function UserDashboard() {
               const isToday = cell.key === localDateKey(today);
               const isSelected = cell.key === selectedDateKey;
               return (
-                <button key={cell.key} className={`${styles.dayCell} ${!cell.isCurrentMonth ? styles.outsideMonth : ''} ${isSelected ? styles.selectedDay : ''}`} onClick={() => setSelectedDateKey(cell.key)} aria-label={`${fullDateFormatter.format(cell.date)}, заданий: ${cellTasks.length}`}>
+                <div
+                  key={cell.key}
+                  role="button"
+                  tabIndex={0}
+                  className={`${styles.dayCell} ${!cell.isCurrentMonth ? styles.outsideMonth : ''} ${isSelected ? styles.selectedDay : ''}`}
+                  onClick={() => setSelectedDateKey(cell.key)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setSelectedDateKey(cell.key);
+                    }
+                  }}
+                  aria-label={`${fullDateFormatter.format(cell.date)}, заданий: ${cellTasks.length}`}
+                >
                   <span className={isToday ? styles.todayNumber : ''}>{cell.date.getDate()}</span>
                   <span className={styles.events}>
                     {cellTasks.slice(0, 2).map((task) => {
                       const status = statusMap.get(String(task.status_id));
                       const statusStyle = getCalendarStatusStyle(status?.code);
-                      return <span key={task.id} role="button" tabIndex="0" className={styles.event} style={{ '--event-bg': statusStyle.background, '--event-dark-bg': statusStyle.darkBackground, '--event-dot': statusStyle.dot }} onClick={(event) => { event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); } }}><i/>{task.title}</span>;
+                      return <span key={task.id} role="button" tabIndex={0} className={styles.event} style={{ '--event-bg': statusStyle.background, '--event-dark-bg': statusStyle.darkBackground, '--event-dot': statusStyle.dot }} onClick={(event) => { event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); } }}><i/>{task.title}</span>;
                     })}
                     {cellTasks.length > 2 && <small>+{cellTasks.length - 2} ещё</small>}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -399,7 +411,6 @@ export default function UserDashboard() {
             onComplete={handleCompleteTask}
             isCompleting={completingTaskId === selectedTask?.id}
             panelError={panelError}
-            panelSuccess={panelSuccess}
           />
         )} 
       </div>

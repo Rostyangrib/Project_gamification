@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { buildDashboardView, columnLabel, formatCellValue, type DashboardSection } from '../utils/resultDashboard'
+import {
+  buildDashboardView,
+  columnLabel,
+  filterDashboardRows,
+  formatCellValue,
+  paginateDashboardRows,
+  sortDashboardRows,
+  type DashboardSection,
+} from '../utils/resultDashboard'
 import styles from './ResultDashboard.module.css'
 
 interface ResultDashboardProps { result: unknown | null; toolsUsed?: string[]; isLoading?: boolean; updatedAt?: number; onRefresh?: () => void }
 type SortState = { key: string; direction: 'asc' | 'desc' } | null
-type Selection = { sectionId: string; rowIndex: number; row: Record<string, unknown> } | null
+type Selection = { sectionId: string; row: Record<string, unknown> } | null
 
 const Icon = ({ children, size = 20 }: { children: ReactNode; size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
 const RefreshIcon = () => <Icon><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 9a7 7 0 0 1 11.5-2L20 9M4 15l2.4 2a7 7 0 0 0 11.5-2"/></Icon>
@@ -15,40 +23,34 @@ const CheckIcon = () => <Icon><rect x="4" y="4" width="16" height="16" rx="3"/><
 const ClockIcon = () => <Icon><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></Icon>
 const ChevronIcon = ({ down = false }: { down?: boolean }) => <Icon size={14}><path d={down ? 'm7 9 5 5 5-5' : 'm7 15 5-5 5 5'}/></Icon>
 
-const compare = (left: unknown, right: unknown) => {
-  if (typeof left === 'number' && typeof right === 'number') return left - right
-  return formatCellValue(left).localeCompare(formatCellValue(right), 'ru-RU', { numeric: true })
-}
-const searchable = (row: Record<string, unknown>) => Object.values(row).map(formatCellValue).join(' ').toLocaleLowerCase('ru-RU')
+const timeFormatter = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
 const metricIcon = (label: string) => { const value = label.toLocaleLowerCase('ru-RU'); if (value.includes('польз') || value.includes('участ')) return <UsersIcon/>; if (value.includes('выполн') || value.includes('заверш')) return <CheckIcon/>; if (value.includes('время') || value.includes('длитель')) return <ClockIcon/>; return <DocumentIcon/> }
-const updatedLabel = (value?: number) => value ? new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' }).format(value) : null
+const updatedLabel = (value?: number) => value ? timeFormatter.format(value) : null
 
 function ResultTable({ section, selection, onSelect }: { section: DashboardSection; selection: Selection; onSelect: (selection: Selection) => void }) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortState>(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
-  useEffect(() => { setQuery(''); setSort(null); setPage(1) }, [section.id])
+  useEffect(() => { setQuery(''); setSort(null); setPage(1) }, [section.id, section.rows])
   const rows = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase('ru-RU')
-    const filtered = needle ? section.rows.filter((row) => searchable(row).includes(needle)) : section.rows
-    if (!sort) return filtered.map((row, originalIndex) => ({ row, originalIndex }))
-    return filtered.map((row, originalIndex) => ({ row, originalIndex })).sort((a, b) => compare(a.row[sort.key], b.row[sort.key]) * (sort.direction === 'asc' ? 1 : -1))
+    const filtered = filterDashboardRows(section.rows, query)
+    return sort ? sortDashboardRows(filtered, sort.key, sort.direction) : filtered
   }, [query, section.rows, sort])
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
   const safePage = Math.min(page, pageCount)
-  const visible = rows.slice((safePage - 1) * pageSize, safePage * pageSize)
+  const visible = useMemo(() => paginateDashboardRows(rows, safePage, pageSize), [rows, safePage, pageSize])
   const toggleSort = (key: string) => { setPage(1); setSort((current) => current?.key === key ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' } : { key, direction: 'asc' }) }
 
   return <section className={styles.tableCard}>
-    <header><div><h3>{section.title}</h3></div><label className={styles.search}><SearchIcon/><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Поиск по результатам…" aria-label={`Поиск: ${section.title}`}/></label></header>
-    <div className={styles.tableScroll}><table><thead><tr>{section.columns.map((column) => <th key={column}><button onClick={() => toggleSort(column)}>{columnLabel(column)}{sort?.key === column && <ChevronIcon down={sort.direction === 'desc'}/>}</button></th>)}</tr></thead><tbody>{visible.map(({ row, originalIndex }) => <tr key={`${section.id}-${originalIndex}`} tabIndex={0} aria-selected={selection?.sectionId === section.id && selection.rowIndex === originalIndex} onClick={() => onSelect({ sectionId: section.id, rowIndex: originalIndex, row })} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect({ sectionId: section.id, rowIndex: originalIndex, row }) } }}>{section.columns.map((column) => <td key={column} title={formatCellValue(row[column])}>{formatCellValue(row[column])}</td>)}</tr>)}</tbody></table></div>
+    <header><div><h3>{section.title}</h3></div><label className={styles.search}><SearchIcon/><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); onSelect(null) }} placeholder="Поиск по результатам…" aria-label={`Поиск: ${section.title}`}/></label></header>
+    <div className={styles.tableScroll}><table><thead><tr>{section.columns.map((column) => <th key={column}><button onClick={() => toggleSort(column)}>{columnLabel(column)}{sort?.key === column && <ChevronIcon down={sort.direction === 'desc'}/>}</button></th>)}</tr></thead><tbody>{visible.map((row, idx) => <tr key={`${section.id}-${safePage}-${idx}`} tabIndex={0} aria-selected={selection?.sectionId === section.id && selection.row === row} onClick={() => onSelect({ sectionId: section.id, row })} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect({ sectionId: section.id, row }) } }}>{section.columns.map((column) => <td key={column} title={formatCellValue(row[column])}>{formatCellValue(row[column])}</td>)}</tr>)}</tbody></table></div>
     {rows.length === 0 ? <div className={styles.noRows}>По вашему запросу ничего не найдено</div> : <footer><span>Показано {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, rows.length)} из {rows.length}</span><label>Строк<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1) }}><option value="5">5</option><option value="10">10</option><option value="25">25</option></select></label><div><button disabled={safePage === 1} onClick={() => setPage((current) => Math.max(1, current - 1))} aria-label="Предыдущая страница">‹</button><b>{safePage} / {pageCount}</b><button disabled={safePage === pageCount} onClick={() => setPage((current) => Math.min(pageCount, current + 1))} aria-label="Следующая страница">›</button></div></footer>}
   </section>
 }
 
 export default function ResultDashboard({ result, toolsUsed = [], isLoading = false, updatedAt, onRefresh }: ResultDashboardProps) {
-  const view = result === null || result === undefined ? null : buildDashboardView(result)
+  const view = useMemo(() => (result === null || result === undefined ? null : buildDashboardView(result)), [result])
   const [selection, setSelection] = useState<Selection>(null)
   useEffect(() => { setSelection(null) }, [result])
   const hasContent = view !== null && (view.sections.length > 0 || view.stats.length > 0 || Boolean(view.fallbackText))

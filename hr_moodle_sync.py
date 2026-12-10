@@ -9,8 +9,11 @@ from sqlalchemy.orm import Session
 from database import MoodleCourseCache, MoodleEnrollment, MoodleSyncState, User
 from moodle_activity import MoodleActivityCompletion
 from moodle_api import (
-    MoodleAPIError, list_moodle_user_courses, moodle_completed_activities,
-    moodle_completion_summary, moodle_sync_enabled,
+    MoodleAPIError,
+    list_moodle_user_courses,
+    moodle_completed_activities,
+    moodle_completion_summary,
+    moodle_sync_enabled,
 )
 
 
@@ -46,27 +49,61 @@ def sync_moodle_analytics(db: Session) -> dict:
             course_id = int(course["id"])
             cached_course = db.query(MoodleCourseCache).filter(MoodleCourseCache.id == course_id).first()
             if cached_course is None:
-                cached_course = MoodleCourseCache(id=course_id, fullname=course.get("fullname") or course.get("shortname") or f"Курс {course_id}")
+                cached_course = MoodleCourseCache(
+                    id=course_id,
+                    fullname=course.get("fullname") or course.get("shortname") or f"Курс {course_id}",
+                )
                 db.add(cached_course)
             cached_course.fullname = course.get("fullname") or cached_course.fullname
             cached_course.shortname = course.get("shortname") or ""
             cached_course.synced_at = sync_time
+
+            row = (
+                db.query(MoodleEnrollment)
+                .filter(MoodleEnrollment.user_id == user.id, MoodleEnrollment.course_id == course_id)
+                .first()
+            )
             try:
-                progress, completed_criteria, total_criteria, completed = moodle_completion_summary(int(user.moodle_id), course_id)
+                progress, completed_criteria, _total_criteria, completed = moodle_completion_summary(
+                    int(user.moodle_id), course_id
+                )
             except MoodleAPIError as exc:
                 errors.append(f"user:{user.id}:course:{course_id}: {exc}")
-                progress, completed_criteria, total_criteria, completed = 0.0, 0, 0, False
-            row = db.query(MoodleEnrollment).filter(MoodleEnrollment.user_id == user.id, MoodleEnrollment.course_id == course_id).first()
+                if row is None:
+                    db.add(
+                        MoodleEnrollment(
+                            user_id=user.id,
+                            course_id=course_id,
+                            progress=None,
+                            status="not_started",
+                            synced_at=sync_time,
+                        )
+                    )
+                continue
+
             if row is None:
                 row = MoodleEnrollment(user_id=user.id, course_id=course_id)
                 db.add(row)
+                prev_progress = None
+                prev_status = None
+            else:
+                prev_progress = row.progress
+                prev_status = row.status
+
+            new_status = "completed" if completed else "in_progress" if completed_criteria else "not_started"
+            progressed = completed_criteria > 0 and (
+                prev_progress is None or progress != prev_progress or new_status != prev_status
+            )
+
             row.progress = progress
-            row.status = "completed" if completed else "in_progress" if completed_criteria else "not_started"
+            row.status = new_status
             row.started_at = row.started_at or (sync_time if completed_criteria else None)
-            row.last_activity_at = sync_time if completed_criteria else row.last_activity_at
+            if progressed or (completed_criteria and row.last_activity_at is None):
+                row.last_activity_at = sync_time
             row.completed_at = row.completed_at or (sync_time if completed else None)
             row.synced_at = sync_time
             enrollment_count += 1
+
             if user.role == "user":
                 try:
                     completions = moodle_completed_activities(int(user.moodle_id), course_id)
@@ -86,4 +123,10 @@ def sync_moodle_analytics(db: Session) -> dict:
     state.last_error_at = datetime.utcnow() if errors else None
     state.last_error = "\n".join(errors[:20]) if errors else None
     db.commit()
-    return {"status": state.status, "users": len(users), "enrollments": enrollment_count, "errors": len(errors), "activity_errors": activity_errors}
+    return {
+        "status": state.status,
+        "users": len(users),
+        "enrollments": enrollment_count,
+        "errors": len(errors),
+        "activity_errors": activity_errors,
+    }

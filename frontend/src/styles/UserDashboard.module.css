@@ -117,11 +117,8 @@
 .doneStateButton { background: #ecf8f0 !important; color: #1f8241 !important; border: 1px solid #bce4c8 !important; box-shadow: none !important; cursor: default !important; }
 :global(.dark) .pendingStateButton { background: #1e2837 !important; color: #a4b2c7 !important; border-color: #35445a !important; }
 :global(.dark) .doneStateButton { background: #14351f !important; color: #6ee79e !important; border-color: #245732 !important; }
-.panelAlertError, .panelAlertSuccess { margin-top: 10px; padding: 8px 12px; border-radius: 7px; font-size: 12px; line-height: 1.4; display: flex; align-items: center; gap: 8px; }
-.panelAlertError { color: #b12916; background: #fff1ed; border: 1px solid #ffcabf; }
-.panelAlertSuccess { color: #1b7738; background: #edf9ef; border: 1px solid #bfe7c8; }
+.panelAlertError { margin-top: 10px; padding: 8px 12px; border-radius: 7px; font-size: 12px; line-height: 1.4; display: flex; align-items: center; gap: 8px; color: #b12916; background: #fff1ed; border: 1px solid #ffcabf; }
 :global(.dark) .panelAlertError { color: #ff9b8c; background: #3b1b17; border-color: #5c2822; }
-:global(.dark) .panelAlertSuccess { color: #79e39b; background: #14351f; border-color: #245732; }
 .otherTasks { margin-top: 18px; }
 .otherTasks h3 { margin: 0 0 11px; font-size: 14px; }
 .otherTasks > button { width: 100%; display: grid; grid-template-columns: 10px minmax(0, 1fr) 20px; gap: 9px; align-items: center; padding: 11px 12px; text-align: left; color: inherit; background: #fff; border: 1px solid var(--dash-line); border-radius: 8px; cursor: pointer; }
@@ -131,12 +128,11 @@
 .emptyPanel { min-height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--dash-muted); }
 .emptyPanel span { color: var(--dash-text); font-weight: 650; }.emptyPanel p { margin: 5px 0; font-size: 12px; }
 
-button:focus-visible, select:focus-visible, [role='button']:focus-visible { outline: 3px solid rgba(109, 85, 216, .3); outline-offset: 2px; }
+.page button:focus-visible, .page select:focus-visible, .page [role='button']:focus-visible { outline: 3px solid rgba(109, 85, 216, .3); outline-offset: 2px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 @media (min-width: 1440px) {
   .page { padding-left: 26px; padding-right: 26px; }
-  .dayCell { height: 70px; }
 }
 @media (min-width: 901px) {
   .page { height: 100dvh; min-height: 720px; display: flex; flex-direction: column; overflow: hidden; }
@@ -144,7 +140,7 @@ button:focus-visible, select:focus-visible, [role='button']:focus-visible { outl
   .calendarCard { min-height: 0; display: flex; flex-direction: column; }
   .calendarGrid { flex: 1 1 auto; min-height: 0; grid-template-rows: 36px repeat(6, minmax(0, 1fr)); }
   .dayCell { height: auto; min-height: 0; }
-  .taskPanel { min-height: 0; }
+  .taskPanel { min-height: 0; overflow-y: auto; }
 }
 @media (max-width: 1180px) {
   .competitionBody { grid-template-columns: 92px 1fr 120px; }.countdown { grid-column: 2 / 4; border-left: 0; border-top: 1px solid var(--dash-line); padding: 14px 0 0; min-height: 82px; }

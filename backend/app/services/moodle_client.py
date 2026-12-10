@@ -80,13 +80,14 @@ def resolve_token(
                 "password": password,
                 "service": svc,
             }
-            # Moodle обычно ожидает GET /login/token.php?...
-            for method in ("GET", "POST"):
+            # Сначала POST, чтобы пароль не попадал в URL query string и access-логи;
+            # GET остаётся как fallback для старых/нестандартных прокси.
+            for method in ("POST", "GET"):
                 try:
-                    if method == "GET":
-                        response = client.get(f"{base}/login/token.php", params=payload)
-                    else:
+                    if method == "POST":
                         response = client.post(f"{base}/login/token.php", data=payload)
+                    else:
+                        response = client.get(f"{base}/login/token.php", params=payload)
                 except httpx.HTTPError as exc:
                     last_error = f"Не удалось подключиться к Moodle: {exc}"
                     continue
@@ -167,6 +168,8 @@ def call(url: str, token: str, function: str, **params: Any) -> Any:
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
             response = client.post(f"{base}/webservice/rest/server.php", data=payload)
             response.raise_for_status()
+            if not response.content or not response.content.strip():
+                return None
             data = response.json()
     except httpx.HTTPError as exc:
         raise MoodleClientError(f"Ошибка запроса к Moodle: {exc}") from exc

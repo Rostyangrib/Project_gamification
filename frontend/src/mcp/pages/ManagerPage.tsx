@@ -50,14 +50,6 @@ function pluralizeCourses(count: number): string {
   return `${count} курсов`
 }
 
-function pluralizeEmployees(count: number): string {
-  const mod10 = count % 10
-  const mod100 = count % 100
-  if (mod10 === 1 && mod100 !== 11) return `${count} сотрудник`
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${count} сотрудника`
-  return `${count} сотрудников`
-}
-
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/)
   if (parts.length >= 2 && parts[0] && parts[1]) {
@@ -161,8 +153,11 @@ export default function ManagerPage() {
     )
   }, [employees, employeeSearch])
 
+  const userCoursesReqRef = useRef(0)
+
   // Загрузка курсов сотрудника
   const loadUserCourses = useCallback(async (userId: string, serviceIdOverride?: string) => {
+    const reqId = ++userCoursesReqRef.current
     setUserCourses([])
     if (!userId) return
     const activeServiceId = serviceIdOverride || selectedServiceId
@@ -174,12 +169,18 @@ export default function ManagerPage() {
         service_id: Number(activeServiceId),
         user_id: Number(userId),
       })
-      setUserCourses(data)
+      if (reqId === userCoursesReqRef.current) {
+        setUserCourses(data)
+      }
     } catch (err) {
-      showApiError(err, 'Не удалось загрузить курсы сотрудника')
-      setUserCourses([])
+      if (reqId === userCoursesReqRef.current) {
+        showApiError(err, 'Не удалось загрузить курсы сотрудника')
+        setUserCourses([])
+      }
     } finally {
-      setLoadingUserCourses(false)
+      if (reqId === userCoursesReqRef.current) {
+        setLoadingUserCourses(false)
+      }
     }
   }, [selectedServiceId])
 
@@ -532,6 +533,7 @@ export default function ManagerPage() {
                       const newId = e.target.value
                       setSelectedServiceId(newId)
                       setCourses([])
+                      setEnrolCourseId('')
                       resetServiceForm()
                       if (unenrolUserId && newId) {
                         void loadUserCourses(unenrolUserId, newId)
@@ -982,7 +984,7 @@ export default function ManagerPage() {
                           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                           <circle cx="12" cy="7" r="4" />
                         </svg>
-                        <span>{roleLabelMap[selectedEnrolEmployee.role] || selectedEnrolEmployee.role}</span>
+                        <span>{roleLabelMap[selectedEnrolEmployee.role.toLowerCase()] || selectedEnrolEmployee.role}</span>
                       </span>
 
                       {selectedEnrolEmployee.department && (
@@ -1141,7 +1143,7 @@ export default function ManagerPage() {
                           ? 'Загрузка списка сотрудников...'
                           : '— Выберите сотрудника для просмотра курсов —'}
                       </option>
-                      {filteredEmployees.map((emp) => (
+                      {employees.map((emp) => (
                         <option key={emp.id} value={emp.id}>
                           {emp.name} ({emp.email})
                           {emp.moodle_id != null ? ` • Moodle #${emp.moodle_id}` : ''}

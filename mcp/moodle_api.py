@@ -2,8 +2,8 @@ import json
 import os
 from typing import Any
 
-import httpx
 from dotenv import load_dotenv
+import httpx
 
 load_dotenv()
 
@@ -13,6 +13,14 @@ MOODLE_TOKEN = os.getenv("MOODLE_TOKEN", "")
 
 class MoodleError(Exception):
     pass
+
+
+def _base_url(url: str) -> str:
+    base = url.strip().rstrip("/")
+    suffix = "/webservice/rest/server.php"
+    if base.endswith(suffix):
+        return base[: -len(suffix)]
+    return base
 
 
 def _flatten_params(prefix: str, value: Any) -> dict[str, Any]:
@@ -41,18 +49,20 @@ def _prepare_payload(**params: Any) -> dict[str, Any]:
 
 
 def call(function: str, **params: Any) -> Any:
-    if not MOODLE_URL or not MOODLE_TOKEN:
+    base = _base_url(os.getenv("MOODLE_URL") or MOODLE_URL)
+    token = (os.getenv("MOODLE_TOKEN") or MOODLE_TOKEN).strip()
+    if not base or not token:
         raise MoodleError("Задайте MOODLE_URL и MOODLE_TOKEN в .env")
 
     payload = {
-        "wstoken": MOODLE_TOKEN,
+        "wstoken": token,
         "wsfunction": function,
         "moodlewsrestformat": "json",
         **_prepare_payload(**params),
     }
 
     response = httpx.post(
-        f"{MOODLE_URL}/webservice/rest/server.php",
+        f"{base}/webservice/rest/server.php",
         data=payload,
         timeout=30.0,
         follow_redirects=True,
@@ -60,8 +70,8 @@ def call(function: str, **params: Any) -> Any:
     response.raise_for_status()
     try:
         data = response.json()
-    except json.JSONDecodeError:
-        raise MoodleError(response.text[:500] or "Moodle вернул не-JSON ответ")
+    except json.JSONDecodeError as exc:
+        raise MoodleError(response.text[:500] or "Moodle вернул не-JSON ответ") from exc
 
     if isinstance(data, dict) and data.get("exception"):
         raise MoodleError(data.get("message", "Moodle API error"))

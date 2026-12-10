@@ -47,20 +47,6 @@ const useModalA11y = (isOpen, onClose) => {
   }, [isOpen, onClose]);
 };
 
-// Хук адаптации к вестибулярным нарушениям пользователя (prefers-reduced-motion)
-const usePrefersReducedMotion = () => {
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setPrefersReducedMotion(mediaQuery.matches);
-    const handler = (e) => setPrefersReducedMotion(e.matches);
-    mediaQuery.addEventListener('change', handler);
-    return () => mediaQuery.removeEventListener('change', handler);
-  }, []);
-  return prefersReducedMotion;
-};
-
 // Конфигурация ролей с контрастным фирменным акцентом (WCAG AA: #c9351b на #fff6f3 дает 4.92:1)
 const ROLE_CONFIG = {
   admin: {
@@ -393,10 +379,13 @@ const AdminPage = () => {
   };
 
   const handleCopyEmail = (email, id) => {
-    if (!email) return;
-    navigator.clipboard.writeText(email);
-    setCopiedEmailId(id);
-    setTimeout(() => setCopiedEmailId(null), 2000);
+    if (!email || !navigator.clipboard?.writeText) return;
+    navigator.clipboard.writeText(email)
+      .then(() => {
+        setCopiedEmailId(id);
+        setTimeout(() => setCopiedEmailId((prev) => (prev === id ? null : prev)), 2000);
+      })
+      .catch(() => undefined);
   };
 
   // Сброс страницы при смене фильтров
@@ -448,10 +437,14 @@ const AdminPage = () => {
 
   // Пагинация пользователей
   const totalUserPages = Math.ceil(filteredUsers.length / USERS_PER_PAGE) || 1;
+  const safeUserPage = Math.min(userPage, totalUserPages);
+  useEffect(() => {
+    if (userPage > totalUserPages) setUserPage(totalUserPages);
+  }, [userPage, totalUserPages]);
   const paginatedUsers = useMemo(() => {
-    const start = (userPage - 1) * USERS_PER_PAGE;
+    const start = (safeUserPage - 1) * USERS_PER_PAGE;
     return filteredUsers.slice(start, start + USERS_PER_PAGE);
-  }, [filteredUsers, userPage]);
+  }, [filteredUsers, safeUserPage]);
 
   // Фильтры справочников
   const filteredRewardTypes = useMemo(() => {
@@ -1630,7 +1623,7 @@ const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave 
                 type={showPassword ? 'text' : 'password'}
                 id="user-modal-password"
                 name="password"
-                autoComplete={isEdit ? 'new-password' : 'current-password'}
+                autoComplete="new-password"
                 spellCheck={false}
                 required={!isEdit}
                 minLength={6}

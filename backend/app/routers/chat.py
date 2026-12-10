@@ -1,77 +1,31 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user
+from app.core.dependencies import require_mcp_access
 from app.database import get_db
 from app.models.external_service import ExternalService
 from app.models.user import User
+from app.routers.manager import (
+    _credentials_from_service,
+    _get_service,
+    _resolve_moodle,
+    _service_response,
+)
 from app.schemas.chat import ChatRequest, ChatResponse
-from app.schemas.manager import ExternalServiceResponse, MoodleCredentials
-from app.services import moodle_client
+from app.schemas.manager import ExternalServiceResponse
 from app.services.mcp_chat import format_chat_error, run_mcp_prompt
 from app.services.request_cancellation import run_until_disconnect
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp-chat"])
 
 
-def _service_response(service: ExternalService) -> ExternalServiceResponse:
-    return ExternalServiceResponse(
-        id=service.id,
-        name=service.name,
-        url=service.url,
-        has_token=bool((service.token or "").strip()),
-        login=service.login or "",
-        service=service.service or "webservice",
-        created_at=service.created_at,
-    )
-
-
-def _resolve_service_credentials(db: Session, service_id: int) -> tuple[str, str]:
-    service = db.scalar(select(ExternalService).where(ExternalService.id == service_id))
-    if not service:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сервис не найден")
-
-    token = (service.token or "").strip()
-    login = (service.login or "").strip()
-    password = service.password or ""
-    if token:
-        creds = MoodleCredentials(
-            url=service.url,
-            credential=token,
-            password="",
-            service=service.service,
-        )
-    elif login:
-        creds = MoodleCredentials(
-            url=service.url,
-            credential=login,
-            password=password,
-            service=service.service,
-        )
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="У сервиса не заданы токен или логин/пароль",
-        )
-
-    try:
-        resolved = moodle_client.resolve_token(
-            creds.url,
-            creds.credential,
-            creds.password,
-            service=creds.service,
-        )
-    except moodle_client.MoodleClientError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-
-    return creds.url.rstrip("/"), resolved
-
-
 @router.get("/chat/services", response_model=list[ExternalServiceResponse])
 def list_chat_services(
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_mcp_access),
 ) -> list[ExternalServiceResponse]:
     services = db.scalars(select(ExternalService).order_by(ExternalService.name)).all()
     return [_service_response(item) for item in services]
@@ -81,29 +35,28 @@ def list_chat_services(
 async def chat(
     data: ChatRequest,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    _: User = Depends(require_mcp_access),
     db: Session = Depends(get_db),
 ) -> ChatResponse:
-    del current_user
+    creds = _credentials_from_service(_get_service(db, data.service_id))
 
-    moodle_url, moodle_token = _resolve_service_credentials(db, data.service_id)
+    async def _execute() -> tuple[object, list[str]]:
+        moodle_url, moodle_token = await asyncio.to_thread(_resolve_moodle, creds)
+        return await run_mcp_prompt(
+            data.message,
+            moodle_url=moodle_url,
+            moodle_token=moodle_token,
+        )
 
     try:
-        result, tools_used = await run_until_disconnect(
-            request,
-            run_mcp_prompt(
-                data.message.strip(),
-                moodle_url=moodle_url,
-                moodle_token=moodle_token,
-            ),
-        )
+        result, tools_used = await run_until_disconnect(request, _execute())
         return ChatResponse(result=result, tools_used=tools_used)
     except HTTPException:
         raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Ошибка MCP/Ollama: {format_chat_error(e)}",
-        ) from e
+        detail = format_chat_error(e)
+        if not detail.startswith("Ошибка MCP/Ollama:"):
+            detail = f"Ошибка MCP/Ollama: {detail}"
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail) from e
