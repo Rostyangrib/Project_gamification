@@ -37,7 +37,8 @@ interface ExternalService {
 
 const roleLabelMap: Record<string, string> = {
   admin: 'Администратор',
-  manager: 'Менеджер',
+  hr: 'HR',
+  manager: 'Руководитель',
   user: 'Сотрудник',
   guest: 'Гость',
 }
@@ -117,7 +118,7 @@ export default function ManagerPage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [confirmUnenrolData, setConfirmUnenrolData] = useState<{ courseId: number; courseName: string } | null>(null)
 
-  const canManage = user?.role === 'admin' || user?.role === 'manager'
+  const canManage = user?.role === 'admin' || user?.role === 'hr' || user?.role === 'manager'
 
   useGSAP(() => {
     if (!canManage || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return

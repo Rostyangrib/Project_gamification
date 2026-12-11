@@ -13,8 +13,17 @@ import AdminPage from './pages/AdminPage.jsx';
 import StatisticsPage from './pages/StatisticsPage.jsx';
 import EmployeeStatisticsPage from './pages/EmployeeStatisticsPage.jsx';
 import TaskDetailsPage from './pages/TaskDetailsPage.jsx';
+import HrWorkspacePage from './pages/HrWorkspacePage.jsx';
+import HrEmployeeProfilePage from './pages/HrEmployeeProfilePage.jsx';
 import McpApp from './mcp/App.tsx';
 import { ChatSessionProvider } from './mcp/context/ChatSessionContext.tsx';
+import {
+  getDefaultRouteForRole,
+  hasCompetitionsManagementAccess,
+  hasHrWorkspaceAccess,
+  hasMcpAccess,
+  hasOrgAnalyticsAccess,
+} from './utils/roles.js';
 
 function AppToaster() {
   const { theme } = useTheme();
@@ -41,9 +50,18 @@ function SessionRoutes() {
 function AppRoutes() {
   const { token, isAuthenticated, user, logout } = useAuth();
   const location = useLocation();
-  const managementHome = user?.role === 'manager' || user?.role === 'admin';
-  const defaultRoute = managementHome ? '/manager' : '/';
-  const transitionKey = location.pathname.startsWith('/assistant') ? '/assistant' : location.pathname;
+  const role = user?.role;
+  const defaultRoute = getDefaultRouteForRole(role);
+  const canOpenOrgAnalytics = hasOrgAnalyticsAccess(role);
+  const canManageCompetitions = hasCompetitionsManagementAccess(role);
+  const canOpenMcp = hasMcpAccess(role);
+  const canOpenHr = hasHrWorkspaceAccess(role);
+  const isHrWorkspaceTab = ['/hr', '/hr/staffing', '/hr/competencies', '/hr/employees'].includes(location.pathname);
+  const transitionKey = location.pathname.startsWith('/assistant')
+    ? '/assistant'
+    : isHrWorkspaceTab
+      ? '/hr'
+      : location.pathname;
 
   if (!isAuthenticated) {
     return (
@@ -62,33 +80,99 @@ function AppRoutes() {
       <div className="app-route-shell">
         <div className="platform-route-transition" key={transitionKey}>
           <Routes location={location}>
-            <Route path="/" element={managementHome ? <Navigate to="/manager" replace /> : <HomePage />} />
+            <Route path="/" element={role && role !== 'user' ? <Navigate to={defaultRoute} replace /> : <HomePage />} />
             <Route path="/login" element={<Navigate to={defaultRoute} replace />} />
             <Route path="/leaderboards" element={<LeaderboardsPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route
               path="/statistics"
               element={
-                user?.role === 'user'
+                role === 'user'
                   ? <EmployeeStatisticsPage key={user.id} />
-                  : managementHome
+                  : canOpenOrgAnalytics
                     ? <StatisticsPage />
                     : user
-                      ? <Navigate to="/" replace />
+                      ? <Navigate to={defaultRoute} replace />
                       : null
               }
             />
             <Route path="/tasks/:taskId" element={<TaskDetailsPage />} />
-            <Route path="/manager" element={<ManagerPage />} />
-            <Route path="/admin" element={<AdminPage />} />
+            <Route
+              path="/manager"
+              element={
+                canManageCompetitions
+                  ? <ManagerPage />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                role === 'admin'
+                  ? <AdminPage />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr"
+              element={
+                canOpenHr
+                  ? <Navigate to="/hr/staffing" replace />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr/staffing"
+              element={
+                canOpenHr
+                  ? <HrWorkspacePage tab="staffing" />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr/competencies"
+              element={
+                canOpenHr
+                  ? <HrWorkspacePage tab="competencies" />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr/employees"
+              element={
+                canOpenHr
+                  ? <HrWorkspacePage tab="employees" />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr/employees/:userId"
+              element={<HrEmployeeProfilePage />}
+            />
             <Route
               path="/assistant/*"
               element={
-                <McpApp
-                  platformToken={token}
-                  isPlatformAuthenticated={isAuthenticated}
-                  onAuthExpired={logout}
-                />
+                canOpenMcp || !user
+                  ? (
+                    <McpApp
+                      platformToken={token}
+                      isPlatformAuthenticated={isAuthenticated}
+                      onAuthExpired={logout}
+                    />
+                  )
+                  : <Navigate to={defaultRoute} replace />
               }
             />
             <Route path="*" element={<Navigate to={defaultRoute} replace />} />

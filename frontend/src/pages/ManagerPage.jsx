@@ -10,6 +10,7 @@ import {
 import ConfirmDialog from '../mcp/components/ConfirmDialog.tsx';
 import styles from '../styles/ManagerPage.module.css';
 import { filterCompetitions, getCompetitionStatus } from '../utils/managerDashboard.js';
+import { getDefaultRouteForRole } from '../utils/roles.js';
 
 const PAGE_SIZE = 8;
 const emptyCompetition = { title: '', start_date: '', end_date: '' };
@@ -225,7 +226,7 @@ export default function ManagerPage() {
   useEffect(() => {
     document.title = 'Соревнования | Геймификация предприятий';
     if (!isAuthenticated) navigate('/login');
-    else if (!['admin', 'manager'].includes(user?.role)) navigate('/');
+    else if (!['admin', 'manager'].includes(user?.role)) navigate(getDefaultRouteForRole(user?.role), { replace: true });
     else void loadDashboard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAuthenticated, user?.role]);

@@ -10,6 +10,7 @@ from app.services.abac import AbacEngine
 from auth import create_access_token, get_password_hash, verify_password
 from database import (
     Competition,
+    Department,
     Participant,
     Reward,
     RewardType,
@@ -21,7 +22,7 @@ from database import (
     User,
 )
 from db import get_db
-from dependencies import get_current_user, require_admin, require_manager
+from dependencies import VALID_ROLES, get_current_user, require_admin, require_management_or_hr, require_manager
 from mail_yc_function import schedule_task_assigned_email
 from ml.ai_analyzer import YandexAPIError, YandexRateLimitError, analyze_task
 from moodle_api import (
@@ -89,7 +90,7 @@ def _assign_moodle_id(db_user: User, password: str, db: Session) -> None:
         ) from exc
 
 
-def _create_user_record(user: UserCreate, db: Session) -> User:
+def _create_user_record(user: UserCreate, db: Session, *, allow_admin_fields: bool = False) -> User:
     if db.query(User).filter(User.email == user.email).first():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -100,6 +101,35 @@ def _create_user_record(user: UserCreate, db: Session) -> User:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Пользователь с таким именем пользователя уже существует",
         )
+
+    role = "user"
+    department_id = None
+    department_name = ""
+    position = None
+    manager_id = None
+
+    if allow_admin_fields:
+        if user.role is not None:
+            if user.role not in VALID_ROLES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Недопустимая роль. Используйте 'admin', 'hr', 'manager' или 'user'",
+                )
+            role = user.role
+        if user.department_id is not None:
+            dept = db.query(Department).filter(Department.id == user.department_id).first()
+            if not dept:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подразделение не найдено")
+            department_id = dept.id
+            department_name = dept.name
+        if user.position is not None:
+            position = user.position.strip() or None
+        if user.manager_id is not None:
+            mgr = db.query(User).filter(User.id == user.manager_id).first()
+            if not mgr:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Руководитель не найден")
+            manager_id = mgr.id
+
     db_user = User(
         first_name=user.first_name,
         last_name=user.last_name,
@@ -107,7 +137,11 @@ def _create_user_record(user: UserCreate, db: Session) -> User:
         username=user.username,
         email=user.email,
         password_hash=get_password_hash(user.password),
-        role="user",
+        role=role,
+        department_id=department_id,
+        department=department_name,
+        position=position,
+        manager_id=manager_id,
     )
     try:
         db.add(db_user)
@@ -195,7 +229,7 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
 @router.post("/moodle/enrol", status_code=status.HTTP_204_NO_CONTENT)
 def moodle_enrol_user(
     body: MoodleEnrolRequest,
-    current_user: dict = Depends(require_manager),
+    current_user: dict = Depends(require_management_or_hr),
     db: Session = Depends(get_db),
 ):
     """Зачисление выбранного пользователя (moodle_id) на курс Moodle (ручное зачисление)."""
@@ -225,7 +259,7 @@ def create_user(
     current_user: dict = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    return _create_user_record(user, db)
+    return _create_user_record(user, db, allow_admin_fields=True)
 
 
 @router.post("/login", response_model=Token)
@@ -260,6 +294,10 @@ def login(user: UserLogin, db: Session = Depends(get_db)):
             "first_name": db_user.first_name,
             "last_name": db_user.last_name,
             "role": db_user.role,
+            "department_id": db_user.department_id,
+            "department": db_user.department,
+            "position": db_user.position,
+            "manager_id": db_user.manager_id,
         },
     }
 

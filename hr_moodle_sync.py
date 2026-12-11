@@ -10,6 +10,8 @@ from database import MoodleCourseCache, MoodleEnrollment, MoodleSyncState, User
 from moodle_activity import MoodleActivityCompletion
 from moodle_api import (
     MoodleAPIError,
+    find_moodle_user_ids_by_email,
+    list_moodle_courses,
     list_moodle_user_courses,
     moodle_completed_activities,
     moodle_completion_summary,
@@ -34,11 +36,54 @@ def sync_moodle_analytics(db: Session) -> dict:
         db.commit()
         return {"status": state.status, "users": 0, "enrollments": 0, "errors": 1}
 
+    sync_time = datetime.utcnow()
+    errors: list[str] = []
+
+    # 1. Обновляем каталог курсов Moodle (кроме системного site-курса id=1)
+    try:
+        for course in list_moodle_courses():
+            course_id = int(course["id"])
+            if course_id == 1:
+                continue
+            cached_course = db.query(MoodleCourseCache).filter(MoodleCourseCache.id == course_id).first()
+            if cached_course is None:
+                cached_course = MoodleCourseCache(
+                    id=course_id,
+                    fullname=course.get("fullname") or course.get("shortname") or f"Курс {course_id}",
+                )
+                db.add(cached_course)
+            cached_course.fullname = course.get("fullname") or cached_course.fullname
+            cached_course.shortname = course.get("shortname") or ""
+            cached_course.synced_at = sync_time
+        db.commit()
+    except MoodleAPIError as exc:
+        errors.append(f"courses: {exc}")
+
+    # 2. Автопривязка пользователей без moodle_id по email
+    unlinked_users = (
+        db.query(User)
+        .filter(User.is_active.is_(True), User.moodle_id.is_(None), User.email.isnot(None))
+        .all()
+    )
+    if unlinked_users:
+        try:
+            moodle_ids_by_email = find_moodle_user_ids_by_email(
+                [u.email for u in unlinked_users if (u.email or "").strip()]
+            )
+            linked_any = False
+            for u in unlinked_users:
+                matched_id = moodle_ids_by_email.get((u.email or "").strip().casefold())
+                if matched_id is not None:
+                    u.moodle_id = int(matched_id)
+                    linked_any = True
+            if linked_any:
+                db.commit()
+        except MoodleAPIError as exc:
+            errors.append(f"user_link: {exc}")
+
     users = db.query(User).filter(User.is_active.is_(True), User.moodle_id.isnot(None)).all()
     enrollment_count = 0
     activity_errors = 0
-    errors: list[str] = []
-    sync_time = datetime.utcnow()
     for user in users:
         try:
             courses = list_moodle_user_courses(int(user.moodle_id))

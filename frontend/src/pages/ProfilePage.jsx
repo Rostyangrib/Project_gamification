@@ -3,14 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useApi } from '../api/client.js';
 import { AlertTriangleIcon, CheckIcon, ChevronIcon } from '../components/DashboardIcons.jsx';
+import { getRoleLabel } from '../utils/roles.js';
 import styles from '../styles/ProfilePage.module.css';
-
-const roleLabels = {
-  user: 'Сотрудник',
-  manager: 'Менеджер',
-  admin: 'Администратор',
-  guest: 'Гость',
-};
 
 const ProfilePage = () => {
   const { isAuthenticated, user, updateUser } = useAuth();
@@ -118,7 +112,10 @@ const ProfilePage = () => {
             <div className={styles.identityCopy}>
               <h2>{displayName}</h2>
               <p>{user?.email || 'Email не указан'}</p>
-              <span className={styles.roleBadge}>{roleLabels[user?.role] || user?.role || 'Сотрудник'}</span>
+              {(user?.department || user?.position) && (
+                <p>{[user?.department, user?.position].filter(Boolean).join(' • ')}</p>
+              )}
+              <span className={styles.roleBadge}>{getRoleLabel(user?.role)}</span>
             </div>
           </aside>
 

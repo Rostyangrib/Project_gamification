@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
-from database import HrSignal, HrSignalEvent, Skill, SkillEvidence, SkillRequirement, Task, User
+from database import Department, HrSignal, HrSignalEvent, Skill, SkillEvidence, SkillRequirement, Task, User
 from db import get_db
 from dependencies import get_current_user
 from hr_analytics import (
@@ -39,10 +39,10 @@ def _csv_row(values) -> list:
 
 def require_hr(current_user: dict = Depends(get_current_user)) -> User:
     user = current_user["user"]
-    if user.role not in {"admin", "manager"}:
+    if user.role not in {"admin", "hr", "manager"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="HR-аналитика доступна только руководителям и администраторам",
+            detail="HR-аналитика доступна только администраторам, HR и руководителям",
         )
     return user
 
@@ -94,16 +94,20 @@ def available_filters(actor: User = Depends(require_hr), db: Session = Depends(g
     users = cohort_query(db, actor, {}, period).all()
     if actor.role == "manager":
         managers = [actor]
+        dept_names = [
+            name for (name,) in db.query(Department.name).filter(Department.manager_id == actor.id).all()
+        ]
     else:
         managers = (
             db.query(User)
-            .filter(User.role.in_(["manager", "admin"]), User.is_active.is_(True))
+            .filter(User.role.in_(["manager", "hr", "admin"]), User.is_active.is_(True))
             .order_by(User.last_name)
             .all()
         )
+        dept_names = [name for (name,) in db.query(Department.name).all()]
     distinct = lambda values: sorted({value for value in values if value})
     return {
-        "departments": distinct(user.department for user in users),
+        "departments": distinct([*dept_names, *(user.department for user in users)]),
         "positions": distinct(user.position for user in users),
         "grades": distinct(user.grade for user in users),
         "managers": [{"id": user.id, "name": user.name} for user in managers],
@@ -277,11 +281,20 @@ def update_signal(
     signal = db.query(HrSignal).filter(HrSignal.id == signal_id).first()
     if not signal:
         raise HTTPException(status_code=404, detail="Сигнал не найден")
-    if actor.role == "manager" and (
-        not signal.user_id
-        or not db.query(User).filter(User.id == signal.user_id, User.manager_id == actor.id).first()
-    ):
-        raise HTTPException(status_code=403, detail="Сигнал недоступен")
+    if actor.role == "manager":
+        managed_dept_ids = [
+            did for (did,) in db.query(Department.id).filter(Department.manager_id == actor.id).all()
+        ]
+        target_user = db.query(User).filter(User.id == signal.user_id).first() if signal.user_id else None
+        in_scope = bool(
+            target_user
+            and (
+                target_user.manager_id == actor.id
+                or (managed_dept_ids and target_user.department_id in managed_dept_ids)
+            )
+        )
+        if not in_scope:
+            raise HTTPException(status_code=403, detail="Сигнал недоступен")
 
     previous = signal.status
     if body.action == "resolve":
@@ -298,7 +311,7 @@ def update_signal(
     elif body.action == "assign":
         if body.assignee_id is None:
             raise HTTPException(status_code=422, detail="Укажите ответственного")
-        if not db.query(User).filter(User.id == body.assignee_id, User.role.in_(["admin", "manager"])).first():
+        if not db.query(User).filter(User.id == body.assignee_id, User.role.in_(["admin", "hr", "manager"])).first():
             raise HTTPException(status_code=422, detail="Ответственный не найден")
         signal.assignee_id = body.assignee_id
         signal.status = "in_progress"
@@ -328,8 +341,8 @@ def update_signal(
 
 @router.post("/moodle/sync")
 def synchronize_moodle(actor: User = Depends(require_hr), db: Session = Depends(get_db)):
-    if actor.role != "admin":
-        raise HTTPException(status_code=403, detail="Ручная синхронизация Moodle доступна администратору")
+    if actor.role not in {"admin", "hr"}:
+        raise HTTPException(status_code=403, detail="Ручная синхронизация Moodle доступна администратору и HR")
     return sync_moodle_analytics(db)
 
 

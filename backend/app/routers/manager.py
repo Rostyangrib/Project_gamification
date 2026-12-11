@@ -24,10 +24,10 @@ router = APIRouter(prefix="/api/manager", tags=["manager"])
 
 
 def require_manager(current_user: User = Depends(get_current_user)) -> User:
-    if current_user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+    if current_user.role not in (UserRole.ADMIN, UserRole.HR, UserRole.MANAGER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Доступ только для менеджера или администратора",
+            detail="Доступ только для администратора, HR или руководителя",
         )
     return current_user
 

@@ -7,6 +7,9 @@ from sqlalchemy.orm import Session
 from database import (
     AuditLog,
     Competition,
+    Department,
+    EmployeeCriterionRecord,
+    EmployeeDocument,
     HrSignal,
     HrSignalEvent,
     MoodleEnrollment,
@@ -54,6 +57,26 @@ def _delete_user_cascade(db: Session, user: User) -> None:
     db.query(User).filter(User.manager_id == user.id).update(
         {User.manager_id: None}, synchronize_session=False
     )
+    db.query(Department).filter(Department.manager_id == user.id).update(
+        {Department.manager_id: None}, synchronize_session=False
+    )
+    db.query(EmployeeCriterionRecord).filter(EmployeeCriterionRecord.confirmed_by_id == user.id).update(
+        {EmployeeCriterionRecord.confirmed_by_id: None}, synchronize_session=False
+    )
+    db.query(EmployeeDocument).filter(EmployeeDocument.verified_by_id == user.id).update(
+        {EmployeeDocument.verified_by_id: None}, synchronize_session=False
+    )
+    db.query(EmployeeCriterionRecord).filter(EmployeeCriterionRecord.user_id == user.id).delete(
+        synchronize_session=False
+    )
+    user_doc_ids = [did for (did,) in db.query(EmployeeDocument.id).filter(EmployeeDocument.user_id == user.id).all()]
+    if user_doc_ids:
+        db.query(EmployeeCriterionRecord).filter(EmployeeCriterionRecord.document_id.in_(user_doc_ids)).update(
+            {EmployeeCriterionRecord.document_id: None}, synchronize_session=False
+        )
+        db.query(EmployeeDocument).filter(EmployeeDocument.id.in_(user_doc_ids)).delete(
+            synchronize_session=False
+        )
     db.query(HrSignal).filter(HrSignal.assignee_id == user.id).update(
         {HrSignal.assignee_id: None}, synchronize_session=False
     )

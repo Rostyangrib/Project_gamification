@@ -28,7 +28,8 @@ const PAGE_SIZE = 8;
 
 const roleLabels = {
   user: 'Сотрудник',
-  manager: 'Менеджер',
+  manager: 'Руководитель',
+  hr: 'HR',
   admin: 'Администратор',
   guest: 'Гость',
 };
@@ -133,7 +134,7 @@ export default function LeaderboardsPage() {
   const pageRef = useRef(null);
   const searchInputRef = useRef(null);
 
-  const isManagement = user?.role === 'manager' || user?.role === 'admin';
+  const isManagement = user?.role === 'manager' || user?.role === 'hr' || user?.role === 'admin';
 
   // Горячая клавиша '/' для быстрого фокуса поиска (Emil craft)
   useEffect(() => {

@@ -6,6 +6,7 @@ import { API_BASE_URL } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { BrandMark, CheckIcon, MoonIcon, SunIcon } from '../components/DashboardIcons.jsx';
+import { getDefaultRouteForRole } from '../utils/roles.js';
 import styles from '../styles/AuthPage.module.css';
 
 const EyeIcon = ({ hidden = false }) => (
@@ -116,7 +117,7 @@ const AuthPage = () => {
         const user = data.user || { email: formData.email };
         if (!token) throw new Error('Сервер не вернул токен авторизации');
         setToken(token, user);
-        navigate(user?.role === 'manager' || user?.role === 'admin' ? '/manager' : '/', { replace: true });
+        navigate(getDefaultRouteForRole(user?.role), { replace: true });
       } else {
         setErrors({ success: 'Аккаунт создан. Теперь можно войти.' });
         redirectTimerRef.current = window.setTimeout(() => {

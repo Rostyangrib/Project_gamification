@@ -38,6 +38,9 @@ def get_current_user(
     return {"user": user, "role": user.role}
 
 
+VALID_ROLES = ("admin", "hr", "manager", "user")
+
+
 def require_admin(current_user: dict = Depends(get_current_user)):
     if current_user["role"] != "admin":
         raise HTTPException(
@@ -51,6 +54,24 @@ def require_manager(current_user: dict = Depends(get_current_user)):
     if current_user["role"] not in ("admin", "manager"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Требуются права менеджера или администратора",
+            detail="Требуются права руководителя или администратора",
+        )
+    return current_user
+
+
+def require_management_or_hr(current_user: dict = Depends(get_current_user)):
+    if current_user["role"] not in ("admin", "hr", "manager"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Требуются права администратора, HR или руководителя",
+        )
+    return current_user
+
+
+def require_hr_or_admin(current_user: dict = Depends(get_current_user)):
+    if current_user["role"] not in ("admin", "hr"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Управление штатом, компетенциями и кадровыми профилями доступно только HR и администратору",
         )
     return current_user

@@ -3,12 +3,21 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import {
-  AssistantIcon, BrandMark, ChartIcon, CloseIcon, HomeIcon, LeaderboardIcon,
+  AssistantIcon, BrandMark, BriefcaseIcon, ChartIcon, CloseIcon, HomeIcon, LeaderboardIcon,
   LogOutIcon, MenuIcon, MoonIcon, SettingsIcon, SunIcon, TrophyIcon,
 } from './DashboardIcons.jsx';
+import { getDefaultRouteForRole, getNavMenuKeysForRole, getRoleLabel } from '../utils/roles.js';
 import styles from '../styles/Sidebar.module.css';
 
-const roleLabels = { user: 'Сотрудник', manager: 'Менеджер', admin: 'Администратор', guest: 'Гость' };
+const NAV_CATALOG = {
+  home: { to: '/', label: 'Главная', icon: HomeIcon },
+  admin: { to: '/admin', label: 'Администрирование', icon: SettingsIcon },
+  hr: { to: '/hr', label: 'Кадры и роли', icon: BriefcaseIcon },
+  manager: { to: '/manager', label: 'Соревнования', icon: TrophyIcon },
+  leaderboards: { to: '/leaderboards', label: 'Список лидеров', icon: LeaderboardIcon },
+  statistics: { to: '/statistics', label: 'Статистика', icon: ChartIcon },
+  assistant: { to: '/assistant', label: 'MCP-ассистент', icon: AssistantIcon },
+};
 
 const isRouteActive = (pathname, target) => (
   target === '/' ? pathname === target : pathname === target || pathname.startsWith(`${target}/`)
@@ -19,20 +28,8 @@ function AppSidebar({ mobile = false, onClose, closeButtonRef }) {
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const isManagement = user?.role === 'manager' || user?.role === 'admin';
-  const navItems = isManagement
-    ? [
-        { to: '/manager', label: 'Соревнования', icon: TrophyIcon },
-        { to: '/leaderboards', label: 'Список лидеров', icon: LeaderboardIcon },
-        { to: '/statistics', label: 'Статистика', icon: ChartIcon },
-        { to: '/assistant', label: 'MCP-ассистент', icon: AssistantIcon },
-        ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Администрирование', icon: SettingsIcon }] : []),
-      ]
-    : [
-        { to: '/', label: 'Главная', icon: HomeIcon },
-        { to: '/leaderboards', label: 'Список лидеров', icon: TrophyIcon },
-        { to: '/statistics', label: 'Статистика', icon: ChartIcon },
-      ];
+  const defaultRoute = getDefaultRouteForRole(user?.role);
+  const navItems = getNavMenuKeysForRole(user?.role).map((key) => NAV_CATALOG[key]).filter(Boolean);
 
   const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ')
     || user?.username || 'Пользователь';
@@ -48,7 +45,7 @@ function AppSidebar({ mobile = false, onClose, closeButtonRef }) {
   return (
     <aside className={`${styles.sidebar} ${mobile ? styles.mobileSidebar : ''}`} aria-label="Основная навигация">
       <div className={styles.logoRow}>
-        <Link className={styles.brandLink} to={isManagement ? '/manager' : '/'} onClick={onClose} aria-label="На главную">
+        <Link className={styles.brandLink} to={defaultRoute} onClick={onClose} aria-label="На главную">
           <BrandMark className={styles.logo} />
         </Link>
         {mobile && (
@@ -92,7 +89,7 @@ function AppSidebar({ mobile = false, onClose, closeButtonRef }) {
           <span className={styles.avatar} aria-hidden="true">{initials}</span>
           <span className={styles.profileCopy}>
             <strong>{displayName}</strong>
-            <small>{roleLabels[user?.role] || user?.role || 'Сотрудник'}</small>
+            <small>{getRoleLabel(user?.role)}</small>
           </span>
         </button>
 
@@ -153,7 +150,7 @@ export default function Navbar() {
     <>
       <div className={styles.desktop}><AppSidebar /></div>
       <header className={styles.mobileHeader}>
-        <Link to={user?.role === 'manager' || user?.role === 'admin' ? '/manager' : '/'} aria-label="На главную">
+        <Link to={getDefaultRouteForRole(user?.role)} aria-label="На главную">
           <BrandMark className={styles.mobileLogo} />
         </Link>
         <button ref={menuButtonRef} className={styles.iconButton} type="button" onClick={() => setOpen(true)} aria-label="Открыть меню" aria-expanded={open} aria-controls="mobile-navigation">

@@ -5,7 +5,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useApi } from '../api/client.js';
 import { getStatusStyle } from '../utils/taskStatusSemantics.js';
+import { getDefaultRouteForRole } from '../utils/roles.js';
 import {
+  BuildingIcon,
   UsersIcon,
   TrophyIcon,
   TagIcon,
@@ -55,8 +57,14 @@ const ROLE_CONFIG = {
     avatarBg: 'bg-[#f04a2d] text-white',
     icon: ShieldIcon,
   },
+  hr: {
+    label: 'HR',
+    badgeClass: 'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800',
+    avatarBg: 'bg-violet-600 text-white',
+    icon: UsersIcon,
+  },
   manager: {
-    label: 'Менеджер',
+    label: 'Руководитель',
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
     avatarBg: 'bg-emerald-600 text-white',
     icon: TrophyIcon,
@@ -66,7 +74,7 @@ const ROLE_CONFIG = {
     badgeClass: 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700',
     avatarBg: 'bg-slate-600 text-white',
     icon: UsersIcon,
-  }
+  },
 };
 
 const USERS_PER_PAGE = 15;
@@ -79,13 +87,13 @@ const AdminPage = () => {
   const pageRef = useRef(null);
   const contentRef = useRef(null);
 
-  // Синхронизация активной вкладки с URL: 'users' | 'rewards' | 'tags' | 'statuses'
+  // Синхронизация активной вкладки с URL: 'company' | 'users' | 'rewards' | 'tags' | 'statuses'
   const activeTab = useMemo(() => {
     const tab = searchParams.get('tab');
-    if (['users', 'rewards', 'tags', 'statuses'].includes(tab)) {
+    if (['company', 'users', 'rewards', 'tags', 'statuses'].includes(tab)) {
       return tab;
     }
-    return 'users';
+    return 'company';
   }, [searchParams]);
 
   const setActiveTab = useCallback((newTab) => {
@@ -93,6 +101,9 @@ const AdminPage = () => {
   }, [setSearchParams]);
 
   // Данные
+  const [companyForm, setCompanyForm] = useState({ name: '', industry: '' });
+  const [departments, setDepartments] = useState([]);
+  const [departmentSearch, setDepartmentSearch] = useState('');
   const [rewardTypes, setRewardTypes] = useState([]);
   const [tags, setTags] = useState([]);
   const [taskStatuses, setTaskStatuses] = useState([]);
@@ -154,7 +165,7 @@ const AdminPage = () => {
       return;
     }
     if (user?.role !== 'admin') {
-      navigate('/');
+      navigate(getDefaultRouteForRole(user?.role), { replace: true });
       return;
     }
     loadAllData();
@@ -163,12 +174,19 @@ const AdminPage = () => {
   const loadAllData = async () => {
     try {
       setLoading(true);
-      const [rewardTypesData, tagsData, taskStatusesData, usersData] = await Promise.all([
+      const [companyData, departmentsData, rewardTypesData, tagsData, taskStatusesData, usersData] = await Promise.all([
+        api.get('/company').catch(() => ({ name: '', industry: '' })),
+        api.get('/departments').catch(() => []),
         api.get('/reward-types'),
         api.get('/tags'),
         api.get('/task-statuses'),
         api.get('/users'),
       ]);
+      setCompanyForm({
+        name: companyData?.name || '',
+        industry: companyData?.industry || '',
+      });
+      setDepartments(departmentsData || []);
       setRewardTypes(rewardTypesData || []);
       setTags(tagsData || []);
       setTaskStatuses(taskStatusesData || []);
@@ -179,6 +197,74 @@ const AdminPage = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  // ================= COMPANY & DEPARTMENTS CRUD =================
+  const handleSaveCompany = async (e) => {
+    e.preventDefault();
+    const name = companyForm.name.trim();
+    if (!name) {
+      showToast('error', 'Укажите название предприятия');
+      return;
+    }
+    try {
+      setActionLoading(true);
+      const saved = await api.put('/admin/company', {
+        name,
+        industry: companyForm.industry.trim(),
+      });
+      setCompanyForm({ name: saved.name || name, industry: saved.industry || '' });
+      showToast('success', 'Настройки предприятия сохранены');
+    } catch (err) {
+      showToast('error', err.message || 'Не удалось сохранить настройки предприятия');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleSaveDepartment = async (formData) => {
+    try {
+      setActionLoading(true);
+      const payload = {
+        name: formData.name.trim(),
+        manager_id: formData.manager_id ? Number(formData.manager_id) : null,
+      };
+      if (modalState?.type === 'edit_department') {
+        await api.put(`/admin/departments/${formData.id}`, payload);
+        showToast('success', `Подразделение «${payload.name}» обновлено`);
+      } else {
+        await api.post('/admin/departments', payload);
+        showToast('success', `Подразделение «${payload.name}» создано`);
+      }
+      setModalState(null);
+      await loadAllData();
+    } catch (err) {
+      showToast('error', err.message || 'Не удалось сохранить подразделение');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteDepartment = (dept) => {
+    setConfirmDialog({
+      title: 'Удалить подразделение?',
+      message: `Удалить подразделение «${dept.name}»? У привязанных сотрудников (${dept.employees_count || 0}) поле подразделения будет очищено.`,
+      confirmLabel: 'Удалить подразделение',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          setActionLoading(true);
+          await api.delete(`/admin/departments/${dept.id}`);
+          showToast('success', 'Подразделение удалено');
+          await loadAllData();
+        } catch (err) {
+          showToast('error', err.message || 'Не удалось удалить подразделение');
+        } finally {
+          setActionLoading(false);
+          setConfirmDialog(null);
+        }
+      },
+    });
   };
 
   // ================= REWARD TYPES CRUD =================
@@ -321,12 +407,19 @@ const AdminPage = () => {
   const handleSaveUser = async (formData) => {
     try {
       setActionLoading(true);
+      const departmentId = formData.department_id ? Number(formData.department_id) : null;
+      const managerId = formData.manager_id ? Number(formData.manager_id) : null;
+      const position = formData.position?.trim() || null;
+
       if (modalState?.type === 'edit_user') {
         const payload = {
           first_name: formData.first_name.trim(),
           last_name: formData.last_name.trim(),
           email: formData.email.trim(),
           role: formData.role,
+          department_id: departmentId,
+          position,
+          manager_id: managerId,
         };
         if (formData.password?.trim()) {
           payload.password = formData.password.trim();
@@ -340,11 +433,12 @@ const AdminPage = () => {
           username: formData.username.trim().toLowerCase(),
           email: formData.email.trim(),
           password: formData.password.trim(),
+          role: formData.role || 'user',
+          department_id: departmentId,
+          position,
+          manager_id: managerId,
         };
-        const createdUser = await api.post('/users', createPayload);
-        if (formData.role && formData.role !== 'user' && createdUser?.id) {
-          await api.put(`/admin/users/${createdUser.id}`, { role: formData.role });
-        }
+        await api.post('/users', createPayload);
         showToast('success', `Пользователь «${formData.first_name} ${formData.last_name}» успешно создан`);
       }
       setModalState(null);
@@ -393,6 +487,33 @@ const AdminPage = () => {
     setUserPage(1);
   }, [userSearchText, userRoleFilter, userSortBy]);
 
+  const usersById = useMemo(() => {
+    const map = new Map();
+    allUsers.forEach((u) => map.set(u.id, u));
+    return map;
+  }, [allUsers]);
+
+  const managerCandidates = useMemo(() => {
+    const order = { manager: 1, admin: 2, hr: 3 };
+    return allUsers
+      .filter((u) => ['manager', 'admin', 'hr'].includes(u.role))
+      .sort((a, b) => {
+        const diff = (order[a.role] || 9) - (order[b.role] || 9);
+        if (diff !== 0) return diff;
+        return `${a.first_name} ${a.last_name}`.localeCompare(`${b.first_name} ${b.last_name}`, 'ru');
+      });
+  }, [allUsers]);
+
+  const filteredDepartments = useMemo(() => {
+    if (!departmentSearch.trim()) return departments;
+    const q = departmentSearch.trim().toLowerCase();
+    return departments.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.manager_name || '').toLowerCase().includes(q)
+    );
+  }, [departments, departmentSearch]);
+
   // Фильтрация и сортировка пользователей
   const filteredUsers = useMemo(() => {
     let result = [...allUsers];
@@ -403,7 +524,9 @@ const AdminPage = () => {
         const full = `${u.first_name || ''} ${u.last_name || ''}`.toLowerCase();
         const email = (u.email || '').toLowerCase();
         const username = (u.username || '').toLowerCase();
-        return full.includes(q) || email.includes(q) || username.includes(q);
+        const dept = (u.department || '').toLowerCase();
+        const pos = (u.position || '').toLowerCase();
+        return full.includes(q) || email.includes(q) || username.includes(q) || dept.includes(q) || pos.includes(q);
       });
     }
 
@@ -426,8 +549,8 @@ const AdminPage = () => {
         return (b.id || 0) - (a.id || 0);
       }
       if (userSortBy === 'role') {
-        const order = { admin: 1, manager: 2, user: 3 };
-        return (order[a.role] || 4) - (order[b.role] || 4);
+        const order = { admin: 1, hr: 2, manager: 3, user: 4 };
+        return (order[a.role] || 5) - (order[b.role] || 5);
       }
       return 0;
     });
@@ -486,7 +609,7 @@ const AdminPage = () => {
 
   // Счётчики по ролям для фильтрации пользователей
   const roleStats = useMemo(() => {
-    const counts = { admin: 0, manager: 0, user: 0 };
+    const counts = { admin: 0, hr: 0, manager: 0, user: 0 };
     allUsers.forEach((u) => {
       if (counts[u.role] !== undefined) counts[u.role] += 1;
       else counts.user += 1;
@@ -547,6 +670,18 @@ const AdminPage = () => {
             </button>
 
             {/* Quick Action Button Depending on Tab */}
+            {activeTab === 'company' && (
+              <button
+                type="button"
+                onClick={() => setModalState({ type: 'create_department', data: {} })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                aria-label="Создать новое подразделение"
+              >
+                <PlusIcon size={16} />
+                <span>Новое подразделение</span>
+              </button>
+            )}
+
             {activeTab === 'users' && (
               <button
                 type="button"
@@ -602,6 +737,30 @@ const AdminPage = () => {
           aria-label="Разделы панели администратора"
           className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-900/90 rounded-xl border border-slate-200 dark:border-slate-800 w-full sm:w-max my-6 overflow-x-auto"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'company'}
+            onClick={() => setActiveTab('company')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
+              activeTab === 'company'
+                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <BuildingIcon size={16} />
+            <span>Предприятие и отделы</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                activeTab === 'company'
+                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {departments.length}
+            </span>
+          </button>
+
           <button
             type="button"
             role="tab"
@@ -699,6 +858,180 @@ const AdminPage = () => {
           </button>
         </div>
 
+        {/* ================= TAB 0: ПРЕДПРИЯТИЕ И ОТДЕЛЫ ================= */}
+        {activeTab === 'company' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={handleSaveCompany}
+              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-5 shadow-sm"
+            >
+              <div className="mb-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <BuildingIcon size={18} className="text-[#f04a2d] dark:text-[#ff785f]" />
+                    Профиль предприятия
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Настройте название организации и отрасль — система адаптируется под структуру вашего предприятия
+                  </p>
+                </div>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none self-start sm:self-auto"
+                >
+                  <CheckIcon size={14} />
+                  <span>{actionLoading ? 'Сохранение...' : 'Сохранить настройки'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="company-name-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Название предприятия *
+                  </label>
+                  <input
+                    id="company-name-input"
+                    type="text"
+                    required
+                    maxLength={200}
+                    value={companyForm.name}
+                    onChange={(e) => setCompanyForm((prev) => ({ ...prev, name: e.target.value }))}
+                    placeholder="Например: АО «ТехноПром» или Завод №1"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="company-industry-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Отрасль
+                  </label>
+                  <input
+                    id="company-industry-input"
+                    type="text"
+                    maxLength={160}
+                    value={companyForm.industry}
+                    onChange={(e) => setCompanyForm((prev) => ({ ...prev, industry: e.target.value }))}
+                    placeholder="Например: Машиностроение, Энергетика, ИТ, Логистика"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+                  />
+                </div>
+              </div>
+            </form>
+
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
+              <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <SearchIcon
+                    size={15}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    id="department-search-input"
+                    placeholder="Поиск по подразделениям, цехам или руководителям..."
+                    value={departmentSearch}
+                    onChange={(e) => setDepartmentSearch(e.target.value)}
+                    className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 transition-colors duration-150"
+                    aria-label="Поиск подразделений"
+                  />
+                  {departmentSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setDepartmentSearch('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      aria-label="Очистить поиск подразделений"
+                    >
+                      <CloseIcon size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Подразделений: <strong className="text-slate-800 dark:text-slate-200">{filteredDepartments.length}</strong>
+                </span>
+              </div>
+
+              {filteredDepartments.length === 0 ? (
+                <div className="text-center py-14 px-4">
+                  <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                    <BuildingIcon size={24} />
+                  </div>
+                  <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    Подразделения не найдены
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
+                    {departmentSearch
+                      ? 'Попробуйте изменить поисковый запрос.'
+                      : 'Добавьте цеха, отделы или филиалы предприятия и назначьте им руководителей.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
+                        <th className="py-3 px-4 font-semibold">Подразделение / Цех</th>
+                        <th className="py-3 px-4 font-semibold">Руководитель</th>
+                        <th className="py-3 px-4 font-semibold">Сотрудников</th>
+                        <th className="py-3 px-4 font-semibold text-right">Действия</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                      {filteredDepartments.map((dept) => (
+                        <tr
+                          key={dept.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
+                        >
+                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
+                            {dept.name}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                            {dept.manager_name ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                {dept.manager_name}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 italic">Не назначен</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                              {dept.employees_count || 0}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setModalState({ type: 'edit_department', data: dept })}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                                title="Редактировать подразделение"
+                                aria-label={`Редактировать подразделение ${dept.name}`}
+                              >
+                                <EditIcon size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteDepartment(dept)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                                title="Удалить подразделение"
+                                aria-label={`Удалить подразделение ${dept.name}`}
+                              >
+                                <TrashIcon size={15} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ================= TAB 1: ПОЛЬЗОВАТЕЛИ (USER MANAGEMENT) ================= */}
         {activeTab === 'users' && (
           <div className="space-y-4">
@@ -713,11 +1046,11 @@ const AdminPage = () => {
                   <input
                     type="text"
                     id="user-search-input"
-                    placeholder="Поиск по имени, фамилии, email или @логину..."
+                    placeholder="Поиск по имени, email, логину, отделу или должности..."
                     value={userSearchText}
                     onChange={(e) => setUserSearchText(e.target.value)}
                     className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
-                    aria-label="Поиск пользователей по имени, фамилии, email или логину"
+                    aria-label="Поиск пользователей по имени, фамилии, email, логину, отделу или должности"
                   />
                   {userSearchText && (
                     <button
@@ -742,7 +1075,8 @@ const AdminPage = () => {
                   >
                     <option value="all">Все роли ({allUsers.length})</option>
                     <option value="admin">Администраторы ({roleStats.admin})</option>
-                    <option value="manager">Менеджеры ({roleStats.manager})</option>
+                    <option value="hr">HR ({roleStats.hr})</option>
+                    <option value="manager">Руководители ({roleStats.manager})</option>
                     <option value="user">Сотрудники ({roleStats.user})</option>
                   </select>
 
@@ -804,6 +1138,7 @@ const AdminPage = () => {
                         <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
                           <th className="py-3 px-4 font-semibold">Пользователь</th>
                           <th className="py-3 px-4 font-semibold">Email</th>
+                          <th className="py-3 px-4 font-semibold">Подразделение и должность</th>
                           <th className="py-3 px-4 font-semibold">Роль в системе</th>
                           <th className="py-3 px-4 font-semibold">Moodle ID</th>
                           <th className="py-3 px-4 font-semibold text-right">Действия</th>
@@ -812,6 +1147,10 @@ const AdminPage = () => {
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                         {paginatedUsers.map((u) => {
                           const roleConf = ROLE_CONFIG[u.role] || ROLE_CONFIG.user;
+                          const managerObj = u.manager_id ? usersById.get(u.manager_id) : null;
+                          const managerName = managerObj
+                            ? `${managerObj.first_name || ''} ${managerObj.last_name || ''}`.trim() || managerObj.username
+                            : null;
                           const initials =
                             [u.first_name, u.last_name]
                               .filter(Boolean)
@@ -859,6 +1198,19 @@ const AdminPage = () => {
                                       <CopyIcon size={13} />
                                     )}
                                   </button>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                <div className="min-w-0">
+                                  <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[220px]">
+                                    {u.department || <span className="text-slate-400 italic font-normal">Отдел не указан</span>}
+                                  </div>
+                                  {(u.position || managerName) && (
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
+                                      {[u.position, managerName ? `Рук.: ${managerName}` : null].filter(Boolean).join(' • ')}
+                                    </div>
+                                  )}
                                 </div>
                               </td>
 
@@ -1368,12 +1720,27 @@ const AdminPage = () => {
         )}
       </div>
 
+      {/* ================= MODAL: DEPARTMENT FORM (CREATE / EDIT) ================= */}
+      {modalState && (modalState.type === 'create_department' || modalState.type === 'edit_department') && (
+        <DepartmentModal
+          isOpen={true}
+          isEdit={modalState.type === 'edit_department'}
+          initialData={modalState.data || {}}
+          managers={managerCandidates}
+          loading={actionLoading}
+          onClose={() => setModalState(null)}
+          onSave={handleSaveDepartment}
+        />
+      )}
+
       {/* ================= MODAL: USER FORM (CREATE / EDIT) ================= */}
       {modalState && (modalState.type === 'create_user' || modalState.type === 'edit_user') && (
         <UserModal
           isOpen={true}
           isEdit={modalState.type === 'edit_user'}
           initialData={modalState.data || {}}
+          departments={departments}
+          managers={managerCandidates}
           loading={actionLoading}
           onClose={() => setModalState(null)}
           onSave={handleSaveUser}
@@ -1480,8 +1847,114 @@ const AdminPage = () => {
 
 // ================= DIALOG SUBCOMPONENTS =================
 
+// 0. Модальное окно подразделения
+const DepartmentModal = ({ isOpen, isEdit, initialData = {}, managers = [], loading, onClose, onSave }) => {
+  const [name, setName] = useState(initialData.name || '');
+  const [managerId, setManagerId] = useState(initialData.manager_id ? String(initialData.manager_id) : '');
+
+  useModalA11y(isOpen, onClose);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave({
+      id: initialData.id,
+      name,
+      manager_id: managerId ? Number(managerId) : null,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="department-modal-title"
+    >
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#f04a2d]/10 dark:bg-[#f04a2d]/20 text-[#f04a2d] dark:text-[#ff785f] flex items-center justify-center">
+              <BuildingIcon size={18} />
+            </div>
+            <h3 id="department-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
+              {isEdit ? 'Редактирование подразделения' : 'Новое подразделение'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            aria-label="Закрыть окно подразделения"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          <div>
+            <label htmlFor="dept-modal-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Название подразделения / цеха *
+            </label>
+            <input
+              type="text"
+              id="dept-modal-name"
+              required
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Например: Сборочный цех №1, Отдел продаж, ИТ"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="dept-modal-manager" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Руководитель подразделения
+            </label>
+            <select
+              id="dept-modal-manager"
+              value={managerId}
+              onChange={(e) => setManagerId(e.target.value)}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            >
+              <option value="">Не назначен</option>
+              {managers.map((mgr) => (
+                <option key={mgr.id} value={String(mgr.id)}>
+                  {mgr.first_name} {mgr.last_name} ({ROLE_CONFIG[mgr.role]?.label || mgr.role})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+            >
+              {loading ? 'Сохранение...' : isEdit ? 'Сохранить' : 'Создать подразделение'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
 // 1. Модальное окно пользователя
-const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave }) => {
+const UserModal = ({ isOpen, isEdit, initialData = {}, departments = [], managers = [], loading, onClose, onSave }) => {
   const [firstName, setFirstName] = useState(initialData.first_name || '');
   const [lastName, setLastName] = useState(initialData.last_name || '');
   const [username, setUsername] = useState(initialData.username || '');
@@ -1489,10 +1962,28 @@ const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState(initialData.role || 'user');
+  const [departmentId, setDepartmentId] = useState(initialData.department_id ? String(initialData.department_id) : '');
+  const [position, setPosition] = useState(initialData.position || '');
+  const [managerId, setManagerId] = useState(initialData.manager_id ? String(initialData.manager_id) : '');
 
   useModalA11y(isOpen, onClose);
 
   if (!isOpen) return null;
+
+  const availableManagers = managers.filter((m) => m.id !== initialData.id);
+
+  const handleDepartmentChange = (nextDeptId) => {
+    const prevDept = departments.find((d) => String(d.id) === departmentId);
+    const nextDept = departments.find((d) => String(d.id) === nextDeptId);
+    setDepartmentId(nextDeptId);
+    if (
+      nextDept?.manager_id &&
+      nextDept.manager_id !== initialData.id &&
+      (!managerId || (prevDept?.manager_id && managerId === String(prevDept.manager_id)))
+    ) {
+      setManagerId(String(nextDept.manager_id));
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -1504,6 +1995,9 @@ const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave 
       email,
       password,
       role,
+      department_id: departmentId ? Number(departmentId) : null,
+      position,
+      manager_id: managerId ? Number(managerId) : null,
     });
   };
 
@@ -1517,7 +2011,7 @@ const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave 
       aria-modal="true"
       aria-labelledby="user-modal-title"
     >
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 dark:border-slate-800 transition-colors duration-150">
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[#f04a2d]/10 dark:bg-[#f04a2d]/20 text-[#f04a2d] dark:text-[#ff785f] flex items-center justify-center">
@@ -1654,9 +2148,68 @@ const UserModal = ({ isOpen, isEdit, initialData = {}, loading, onClose, onSave 
               onChange={(e) => setRole(e.target.value)}
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
             >
-              <option value="user">Сотрудник (User): выполнение задач, участие в соревнованиях</option>
-              <option value="manager">Менеджер (Manager): создание соревнований, подтверждение задач</option>
-              <option value="admin">Администратор (Admin): полный доступ к системе и справочникам</option>
+              <option value="user">Сотрудник: выполнение задач, участие в соревнованиях</option>
+              <option value="manager">Руководитель: соревнования, задачи, статистика команды, MCP</option>
+              <option value="hr">HR: аналитика по компании, сигналы, MCP-ассистент и Moodle</option>
+              <option value="admin">Администратор: полный доступ к предприятию, ролям и справочникам</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="user-modal-department" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Подразделение / Цех
+              </label>
+              <select
+                id="user-modal-department"
+                name="department_id"
+                value={departmentId}
+                onChange={(e) => handleDepartmentChange(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+              >
+                <option value="">Не указано</option>
+                {departments.map((dept) => (
+                  <option key={dept.id} value={String(dept.id)}>
+                    {dept.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="user-modal-position" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Должность
+              </label>
+              <input
+                type="text"
+                id="user-modal-position"
+                name="position"
+                maxLength={120}
+                value={position}
+                onChange={(e) => setPosition(e.target.value)}
+                placeholder="Например: Инженер-технолог"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="user-modal-manager" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Руководитель
+            </label>
+            <select
+              id="user-modal-manager"
+              name="manager_id"
+              value={managerId}
+              onChange={(e) => setManagerId(e.target.value)}
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
+            >
+              <option value="">Не назначен</option>
+              {availableManagers.map((mgr) => (
+                <option key={mgr.id} value={String(mgr.id)}>
+                  {mgr.first_name} {mgr.last_name} ({ROLE_CONFIG[mgr.role]?.label || mgr.role})
+                </option>
+              ))}
             </select>
           </div>
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.external_service import ExternalService
-from app.models.user import Department, User, UserLocation, UserRole
+from app.models.user import User, UserLocation, UserRole
 from app.schemas.auth import RegisterRequest
 from app.services import moodle_client
 from app.services.abac import AbacDecision, AbacEngine
@@ -99,7 +99,7 @@ class AuthService:
             password_hash=hash_password(data.password),
             name=data.name.strip(),
             role=UserRole.EMPLOYEE,
-            department=Department.IT,
+            department="",
             clearance_level=1,
             location=UserLocation.REMOTE,
             is_active=True,

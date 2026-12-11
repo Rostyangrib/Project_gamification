@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from auth import get_password_hash
 from database import (
     Competition,
+    Department,
     Participant,
     Reward,
     RewardType,
@@ -18,7 +19,7 @@ from database import (
     User,
 )
 from db import get_db
-from dependencies import get_current_user, require_admin, require_manager
+from dependencies import VALID_ROLES, get_current_user, require_admin, require_manager
 from schemas import (
     CompetitionResponse,
     CompetitionUpdate,
@@ -52,6 +53,7 @@ def _to_naive_utc(dt: datetime | None) -> datetime | None:
 
 
 def _apply_user_updates(user: User, payload: UserUpdate, db: Session, *, allow_role: bool) -> None:
+    fields = payload.model_fields_set
     if payload.first_name is not None:
         user.first_name = payload.first_name
     if payload.last_name is not None:
@@ -66,13 +68,36 @@ def _apply_user_updates(user: User, payload: UserUpdate, db: Session, *, allow_r
     if payload.password:
         user.password_hash = get_password_hash(payload.password)
 
-    if allow_role and payload.role:
-        if payload.role not in ("user", "manager", "admin"):
-            raise HTTPException(
-                status_code=400,
-                detail="Недопустимая роль. Используйте 'user', 'manager' или 'admin'",
-            )
-        user.role = payload.role
+    if allow_role:
+        if "role" in fields and payload.role is not None:
+            if payload.role not in VALID_ROLES:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Недопустимая роль. Используйте 'admin', 'hr', 'manager' или 'user'",
+                )
+            user.role = payload.role
+        if "department_id" in fields:
+            if payload.department_id is None:
+                user.department_id = None
+                user.department = ""
+            else:
+                dept = db.query(Department).filter(Department.id == payload.department_id).first()
+                if not dept:
+                    raise HTTPException(status_code=404, detail="Подразделение не найдено")
+                user.department_id = dept.id
+                user.department = dept.name
+        if "position" in fields:
+            user.position = (payload.position or "").strip() or None
+        if "manager_id" in fields:
+            if payload.manager_id is None:
+                user.manager_id = None
+            elif payload.manager_id == user.id:
+                raise HTTPException(status_code=400, detail="Пользователь не может быть собственным руководителем")
+            else:
+                mgr = db.query(User).filter(User.id == payload.manager_id).first()
+                if not mgr:
+                    raise HTTPException(status_code=404, detail="Руководитель не найден")
+                user.manager_id = mgr.id
 
 
 def _ensure_competition_started(db: Session, competition_id: int | None, action_label: str) -> None:
@@ -106,6 +131,10 @@ def _user_response_with_competition(db: Session, user: User) -> UserResponse:
         username=user.username,
         email=user.email,
         role=user.role,
+        department_id=user.department_id,
+        department=user.department,
+        position=user.position,
+        manager_id=user.manager_id,
         current_competition_id=p.competition_id if p else None,
         moodle_id=user.moodle_id,
     )

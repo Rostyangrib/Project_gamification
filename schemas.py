@@ -12,6 +12,10 @@ class UserCreate(BaseModel):
     username: str = Field(..., min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=6, max_length=72)
+    role: Optional[str] = None
+    department_id: Optional[int] = None
+    position: Optional[str] = Field(default=None, max_length=120)
+    manager_id: Optional[int] = None
 
     @field_validator("username")
     @classmethod
@@ -33,6 +37,10 @@ class UserResponse(BaseModel):
     username: str
     email: str
     role: Optional[str] = None
+    department_id: Optional[int] = None
+    department: Optional[str] = None
+    position: Optional[str] = None
+    manager_id: Optional[int] = None
     current_competition_id: Optional[int] = None
     moodle_id: Optional[int] = None
 
@@ -72,6 +80,40 @@ class UserUpdate(BaseModel):
     email: Optional[EmailStr] = None
     password: Optional[str] = Field(default=None, min_length=6, max_length=72)
     role: Optional[str] = None
+    department_id: Optional[int] = None
+    position: Optional[str] = Field(default=None, max_length=120)
+    manager_id: Optional[int] = None
+
+
+class CompanySettingsUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    industry: str = Field(default="", max_length=160)
+
+
+class CompanySettingsResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int = 1
+    name: str
+    industry: str
+
+
+class DepartmentCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    manager_id: Optional[int] = None
+
+
+class DepartmentUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    manager_id: Optional[int] = None
+
+
+class DepartmentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    manager_id: Optional[int] = None
+    manager_name: Optional[str] = None
+    employees_count: int = 0
 
 class TaskStatusCreate(BaseModel):
     code: str

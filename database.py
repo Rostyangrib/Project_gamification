@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import (
     Boolean,
     Column,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -23,6 +24,46 @@ from db import engine
 Base = declarative_base()
 
 
+class CompanySettings(Base):
+    """Основные настройки предприятия (singleton id=1)."""
+
+    __tablename__ = "company_settings"
+
+    id = Column(Integer, primary_key=True, default=1)
+    name = Column(String(200), nullable=False, default="", server_default="")
+    industry = Column(String(160), nullable=False, default="", server_default="")
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+
+class Department(Base):
+    """Редактируемый справочник подразделений / цехов предприятия."""
+
+    __tablename__ = "departments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(120), nullable=False, unique=True)
+    manager_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL", use_alter=True, name="fk_departments_manager_id"),
+        nullable=True,
+        index=True,
+    )
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    manager = relationship("User", foreign_keys=[manager_id])
+
+
 class User(Base):
     """Единая учётная запись платформы геймификации и MCP/ABAC."""
 
@@ -36,17 +77,34 @@ class User(Base):
     password_hash = Column(Text, nullable=False)
 
     # MCP/ABAC использует ту же строковую роль, что и платформа:
-    # admin / manager / user / guest.
+    # admin / hr / manager / user / guest.
     name = Column(String(255), nullable=False)
     role = Column(String(32), nullable=False, default="user", server_default="user")
-    department = Column(String(32), nullable=False, default="PUBLIC", server_default="PUBLIC")
+    department_id = Column(
+        Integer,
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    department = Column(String(120), nullable=False, default="", server_default="")
     clearance_level = Column(Integer, nullable=False, default=0, server_default="0")
     location = Column(String(32), nullable=False, default="office", server_default="office")
     is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
 
     moodle_id = Column(Integer, nullable=True, index=True)
+    staffing_role_id = Column(
+        Integer,
+        ForeignKey("staffing_roles.id", ondelete="SET NULL", use_alter=True, name="fk_users_staffing_role_id"),
+        nullable=True,
+        index=True,
+    )
     position = Column(String(120), nullable=True)
     grade = Column(String(64), nullable=True)
+    gender = Column(String(16), nullable=True)
+    birth_date = Column(Date, nullable=True)
+    experience_years = Column(Float, nullable=True)
+    education_level = Column(String(120), nullable=True)
+    hr_notes = Column(Text, nullable=False, default="", server_default="")
     manager_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     employment_started_at = Column(DateTime(timezone=True), nullable=True)
     employment_ended_at = Column(DateTime(timezone=True), nullable=True)
@@ -242,7 +300,7 @@ class SkillRequirement(Base):
     __tablename__ = "skill_requirements"
     id = Column(Integer, primary_key=True, autoincrement=True)
     skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
-    department = Column(String(32), nullable=True)
+    department = Column(String(120), nullable=True)
     position = Column(String(120), nullable=True)
     grade = Column(String(64), nullable=True)
     required_level = Column(Integer, nullable=False)
@@ -308,7 +366,7 @@ class HrSignal(Base):
     __tablename__ = "hr_signals"
     id = Column(String(80), primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
-    team_department = Column(String(32), nullable=True)
+    team_department = Column(String(120), nullable=True)
     signal_type = Column(String(64), nullable=False, index=True)
     urgency = Column(String(16), nullable=False)
     title = Column(String(255), nullable=False)
@@ -336,12 +394,184 @@ class HrSignalEvent(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
 
 
+class StaffingRole(Base):
+    """Штатное расписание / карточка должности."""
+
+    __tablename__ = "staffing_roles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    department_id = Column(
+        Integer,
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    title = Column(String(160), nullable=False)
+    headcount = Column(Integer, nullable=False, default=1, server_default="1")
+    salary_min = Column(Integer, nullable=True)
+    salary_max = Column(Integer, nullable=True)
+    responsibilities = Column(Text, nullable=False, default="", server_default="")
+    req_gender = Column(String(16), nullable=True)
+    req_age_min = Column(Integer, nullable=True)
+    req_age_max = Column(Integer, nullable=True)
+    req_experience_years = Column(Float, nullable=True)
+    req_education = Column(String(120), nullable=True)
+    extra_requirements = Column(Text, nullable=False, default="", server_default="")
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    department = relationship("Department")
+    role_competencies = relationship(
+        "StaffingRoleCompetency",
+        back_populates="staffing_role",
+        cascade="all, delete-orphan",
+        order_by="StaffingRoleCompetency.priority, StaffingRoleCompetency.id",
+    )
+
+
+class Competency(Base):
+    """Карточка компетенции с правилом зачёта условий."""
+
+    __tablename__ = "competencies"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(160), nullable=False)
+    grade_label = Column(String(80), nullable=False, default="", server_default="")
+    category = Column(String(80), nullable=False, default="", server_default="")
+    description = Column(Text, nullable=False, default="", server_default="")
+    rule_mode = Column(String(32), nullable=False, default="mandatory_and_points", server_default="mandatory_and_points")
+    min_optional_points = Column(Integer, nullable=False, default=0, server_default="0")
+    min_optional_count = Column(Integer, nullable=False, default=0, server_default="0")
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (UniqueConstraint("name", "grade_label", name="uq_competency_name_grade"),)
+
+    criteria = relationship(
+        "CompetencyCriterion",
+        back_populates="competency",
+        cascade="all, delete-orphan",
+        order_by="CompetencyCriterion.order_index, CompetencyCriterion.id",
+    )
+
+
+class CompetencyCriterion(Base):
+    """Условие подтверждения компетенции (курс Moodle, проект, опыт, документ)."""
+
+    __tablename__ = "competency_criteria"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    competency_id = Column(Integer, ForeignKey("competencies.id", ondelete="CASCADE"), nullable=False, index=True)
+    criterion_type = Column(String(32), nullable=False)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False, default="", server_default="")
+    is_mandatory = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    points = Column(Integer, nullable=False, default=0, server_default="0")
+    moodle_course_id = Column(Integer, ForeignKey("moodle_courses_cache.id", ondelete="SET NULL"), nullable=True)
+    moodle_course_name = Column(String(500), nullable=True)
+    required_months = Column(Integer, nullable=True)
+    document_type_label = Column(String(160), nullable=True)
+    target_duration_days = Column(Integer, nullable=True)
+    order_index = Column(Integer, nullable=False, default=0, server_default="0")
+
+    competency = relationship("Competency", back_populates="criteria")
+
+
+class StaffingRoleCompetency(Base):
+    """Привязка компетенций к штатной должности."""
+
+    __tablename__ = "staffing_role_competencies"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    staffing_role_id = Column(Integer, ForeignKey("staffing_roles.id", ondelete="CASCADE"), nullable=False, index=True)
+    competency_id = Column(Integer, ForeignKey("competencies.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_required = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    priority = Column(Integer, nullable=False, default=0, server_default="0")
+
+    __table_args__ = (UniqueConstraint("staffing_role_id", "competency_id", name="uq_staffing_role_competency"),)
+
+    staffing_role = relationship("StaffingRole", back_populates="role_competencies")
+    competency = relationship("Competency")
+
+
+class EmployeeDocument(Base):
+    """Формальный документ работника (диплом, удостоверение, допуск, сертификат)."""
+
+    __tablename__ = "employee_documents"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    doc_type = Column(String(40), nullable=False, default="certificate", server_default="certificate")
+    doc_number = Column(String(120), nullable=True)
+    issued_at = Column(Date, nullable=True)
+    expires_at = Column(Date, nullable=True)
+    verification_status = Column(String(24), nullable=False, default="pending", server_default="pending")
+    verified_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    notes = Column(Text, nullable=False, default="", server_default="")
+    file_name = Column(String(255), nullable=True)
+    file_path = Column(String(512), nullable=True)
+    file_mime = Column(String(120), nullable=True)
+    file_size = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    user = relationship("User", foreign_keys=[user_id])
+    verified_by = relationship("User", foreign_keys=[verified_by_id])
+
+
+class EmployeeCriterionRecord(Base):
+    """Фактическое выполнение условия компетенции конкретным работником."""
+
+    __tablename__ = "employee_criterion_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    criterion_id = Column(Integer, ForeignKey("competency_criteria.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(24), nullable=False, default="completed", server_default="completed")
+    source_type = Column(String(24), nullable=False, default="manual", server_default="manual")
+    document_id = Column(Integer, ForeignKey("employee_documents.id", ondelete="SET NULL"), nullable=True)
+    confirmed_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    notes = Column(Text, nullable=False, default="", server_default="")
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    __table_args__ = (UniqueConstraint("user_id", "criterion_id", name="uq_employee_criterion_record"),)
+
+    criterion = relationship("CompetencyCriterion")
+    document = relationship("EmployeeDocument")
+
+
 SEED_USERS = [
     dict(first_name="Admin", last_name="Admin", username="admin", email="admin@admin.com", role="admin", department="IT", clearance_level=5, location="office"),
     dict(first_name="u1_name", last_name="u1_lastname", username="u1", email="u1@user.com", role="user", department="IT", clearance_level=3, location="office"),
     dict(first_name="u2_name", last_name="u2_lastname", username="u2", email="u2@user.com", role="user", department="IT", clearance_level=3, location="vpn"),
     dict(first_name="sss", last_name="ssss", username="sss", email="sss@ss.s", role="admin", department="IT", clearance_level=5, location="office"),
-    dict(first_name="Анна", last_name="Иванова", username="manager", email="manager@work.com", role="manager", department="HR", clearance_level=4, location="office"),
+    dict(first_name="Анна", last_name="Иванова", username="manager", email="manager@work.com", role="manager", department="IT", clearance_level=4, location="office"),
+    dict(first_name="Ольга", last_name="Смирнова", username="hr", email="hr@work.com", role="hr", department="HR", clearance_level=4, location="office"),
     dict(first_name="Дмитрий", last_name="Сидоров", username="dmitry", email="dmitry@work.com", role="user", department="FINANCE", clearance_level=3, location="remote"),
 ]
 
@@ -351,8 +581,8 @@ SEED_POLICIES = [
     dict(name="deny-remote-outside-hours", effect="DENY", priority=80, target={"action": "login"}, condition={"op": "and", "operands": [{"op": "eq", "left": "$.user.location", "right": "remote"}, {"op": "not", "operand": {"op": "and", "operands": [{"op": "gte", "left": "$.env.currentTime.hour", "right": 9}, {"op": "lt", "left": "$.env.currentTime.hour", "right": 18}]}}]}, reason="Удалённым сотрудникам вход разрешён только в рабочее время 9:00-18:00"),
     dict(name="deny-low-clearance-weekend", effect="DENY", priority=70, target={"action": "login"}, condition={"op": "and", "operands": [{"op": "lt", "left": "$.user.clearanceLevel", "right": 2}, {"op": "eq", "left": "$.env.currentTime.isWeekend", "right": True}]}, reason="Низкий уровень допуска — вход в выходные запрещён"),
     dict(name="allow-default", effect="ALLOW", priority=1, target={"action": "login"}, condition={"op": "eq", "left": True, "right": True}, reason="Доступ разрешён"),
-    dict(name="deny-mcp-non-management", effect="DENY", priority=100, target={"action": "mcp_access"}, condition={"op": "not", "operand": {"op": "in", "left": "$.user.role", "right": ["admin", "manager"]}}, reason="Доступ к MCP разрешён только менеджерам и администраторам"),
-    dict(name="allow-mcp-management", effect="ALLOW", priority=1, target={"action": "mcp_access"}, condition={"op": "in", "left": "$.user.role", "right": ["admin", "manager"]}, reason="Доступ к MCP разрешён"),
+    dict(name="deny-mcp-non-management", effect="DENY", priority=100, target={"action": "mcp_access"}, condition={"op": "not", "operand": {"op": "in", "left": "$.user.role", "right": ["admin", "hr", "manager"]}}, reason="Доступ к MCP разрешён только администраторам, HR и руководителям"),
+    dict(name="allow-mcp-management", effect="ALLOW", priority=1, target={"action": "mcp_access"}, condition={"op": "in", "left": "$.user.role", "right": ["admin", "hr", "manager"]}, reason="Доступ к MCP разрешён"),
 ]
 
 
@@ -365,7 +595,7 @@ def _migrate_merged_users(db: Session) -> None:
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(100)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR(255)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(32) DEFAULT 'user'",
-        "ALTER TABLE users ADD COLUMN IF NOT EXISTS department VARCHAR(32) DEFAULT 'PUBLIC'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS department VARCHAR(120) DEFAULT ''",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS clearance_level INTEGER DEFAULT 0",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS location VARCHAR(32) DEFAULT 'office'",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true",
@@ -381,7 +611,7 @@ def _migrate_merged_users(db: Session) -> None:
     db.execute(text("UPDATE users SET username = 'user_' || id WHERE username IS NULL OR btrim(username) = ''"))
     db.execute(text("UPDATE users SET role = lower(role) WHERE role IS NOT NULL"))
     db.execute(text("UPDATE users SET role = 'user' WHERE role IN ('employee', '') OR role IS NULL"))
-    db.execute(text("UPDATE users SET department = 'PUBLIC' WHERE department IS NULL"))
+    db.execute(text("UPDATE users SET department = '' WHERE department IS NULL"))
     db.execute(text("UPDATE users SET clearance_level = 0 WHERE clearance_level IS NULL"))
     db.execute(text("UPDATE users SET location = 'office' WHERE location IS NULL"))
     db.execute(text("UPDATE users SET is_active = true WHERE is_active IS NULL"))
@@ -390,7 +620,7 @@ def _migrate_merged_users(db: Session) -> None:
     db.execute(text("ALTER TABLE users ALTER COLUMN username SET NOT NULL"))
     db.execute(text("ALTER TABLE users ALTER COLUMN name SET NOT NULL"))
     db.execute(text("ALTER TABLE users ALTER COLUMN role SET DEFAULT 'user'"))
-    db.execute(text("ALTER TABLE users ALTER COLUMN department SET DEFAULT 'PUBLIC'"))
+    db.execute(text("ALTER TABLE users ALTER COLUMN department SET DEFAULT ''"))
     db.execute(text("ALTER TABLE users ALTER COLUMN clearance_level SET DEFAULT 0"))
     db.execute(text("ALTER TABLE users ALTER COLUMN location SET DEFAULT 'office'"))
     db.execute(text("ALTER TABLE users ALTER COLUMN is_active SET DEFAULT true"))
@@ -421,6 +651,74 @@ def _migrate_hr_analytics(db: Session) -> None:
     db.commit()
 
 
+def _migrate_organization(db: Session) -> None:
+    """Идемпотентная миграция для произвольных отделов и настроек предприятия."""
+    statements = [
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL",
+        "ALTER TABLE users ALTER COLUMN department TYPE VARCHAR(120)",
+        "ALTER TABLE users ALTER COLUMN department SET DEFAULT ''",
+        "ALTER TABLE skill_requirements ALTER COLUMN department TYPE VARCHAR(120)",
+        "ALTER TABLE hr_signals ALTER COLUMN team_department TYPE VARCHAR(120)",
+        "CREATE INDEX IF NOT EXISTS ix_users_department_id ON users(department_id)",
+    ]
+    for statement in statements:
+        db.execute(text(statement))
+    db.commit()
+
+
+def _migrate_hr_competencies(db: Session) -> None:
+    """Идемпотентная миграция кадровых полей users для Модуля 2."""
+    statements = [
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS staffing_role_id INTEGER REFERENCES staffing_roles(id) ON DELETE SET NULL",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(16)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS birth_date DATE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS experience_years DOUBLE PRECISION",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS education_level VARCHAR(120)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS hr_notes TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_name VARCHAR(255)",
+        "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_path VARCHAR(512)",
+        "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_mime VARCHAR(120)",
+        "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_size INTEGER",
+        "CREATE INDEX IF NOT EXISTS ix_users_staffing_role_id ON users(staffing_role_id)",
+    ]
+    for statement in statements:
+        db.execute(text(statement))
+    db.commit()
+
+
+def _sync_departments_and_company(db: Session) -> None:
+    """Создаёт настройки предприятия по умолчанию и связывает существующие строки users.department со справочником."""
+    if db.query(CompanySettings).filter(CompanySettings.id == 1).first() is None:
+        db.add(CompanySettings(id=1, name="Демо-предприятие", industry="Производство и ИТ"))
+        db.flush()
+
+    existing_by_name = {d.name.strip().casefold(): d for d in db.query(Department).all()}
+    users = db.query(User).all()
+    for user in users:
+        raw_name = (user.department or "").strip()
+        if not raw_name or raw_name.upper() == "PUBLIC":
+            if raw_name.upper() == "PUBLIC" and user.department_id is None:
+                user.department = ""
+            continue
+        if user.department_id is None:
+            key = raw_name.casefold()
+            dept = existing_by_name.get(key)
+            if dept is None:
+                dept = Department(name=raw_name)
+                db.add(dept)
+                db.flush()
+                existing_by_name[key] = dept
+            user.department_id = dept.id
+            user.department = dept.name
+
+    it_dept = existing_by_name.get("it")
+    manager = db.query(User).filter(User.username == "manager").first()
+    if it_dept is not None and it_dept.manager_id is None and manager is not None:
+        it_dept.manager_id = manager.id
+
+    db.commit()
+
+
 def _seed(db: Session) -> None:
     password_hash = get_password_hash("Moodle123!")
     for data in SEED_USERS:
@@ -429,10 +727,11 @@ def _seed(db: Session) -> None:
             db.add(User(**data, name=f"{data['first_name']} {data['last_name']}", password_hash=password_hash, is_active=True))
         else:
             # Существующие строки платформы получают обязательные MCP/ABAC-поля,
-            # при этом их пароль, id и Moodle-привязка сохраняются.
+            # при этом их пароль, id, отдел (если уже назначен) и Moodle-привязка сохраняются.
             user.name = f"{user.first_name} {user.last_name}".strip()
             user.role = data["role"]
-            user.department = data["department"]
+            if not user.department_id and not (user.department or "").strip():
+                user.department = data["department"]
             user.clearance_level = data["clearance_level"]
             user.location = data["location"]
             user.is_active = True
@@ -449,11 +748,18 @@ def _seed(db: Session) -> None:
         if db.query(RewardType).filter(RewardType.code == code).first() is None:
             db.add(RewardType(code=code, name=code))
 
+    _MCP_POLICY_NAMES = {"deny-mcp-non-management", "allow-mcp-management"}
     for data in SEED_POLICIES:
-        if db.query(Policy).filter(Policy.name == data["name"]).first() is None:
+        policy = db.query(Policy).filter(Policy.name == data["name"]).first()
+        if policy is None:
             db.add(Policy(**data, is_active=True))
+        elif data["name"] in _MCP_POLICY_NAMES:
+            # Идемпотентно обновляем MCP-политики на существующих БД, чтобы роль hr получила доступ к MCP.
+            policy.condition = data["condition"]
+            policy.reason = data["reason"]
 
     db.commit()
+    _sync_departments_and_company(db)
 
     competition_seeds = [
         ("Ирниту марафон 2025", datetime(2025, 6, 1), datetime(2025, 8, 31, 23, 59, 59)),
@@ -734,10 +1040,12 @@ def init_db() -> None:
     with Session(engine) as db:
         _migrate_merged_users(db)
         _migrate_hr_analytics(db)
+        _migrate_organization(db)
+        _migrate_hr_competencies(db)
         _configure_overdue_job(db)
 
         if os.getenv("RESET_DB_ON_START", "false").lower() == "true":
-            db.execute(text("TRUNCATE TABLE moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, users RESTART IDENTITY CASCADE"))
+            db.execute(text("TRUNCATE TABLE employee_criterion_records, employee_documents, staffing_role_competencies, competency_criteria, competencies, staffing_roles, moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, departments, company_settings, users RESTART IDENTITY CASCADE"))
             db.commit()
 
         _seed(db)

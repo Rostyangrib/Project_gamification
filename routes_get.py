@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from database import Competition, Participant, Reward, RewardType, Tag, Task, TaskStatus, TaskTag, User
 from db import get_db
-from dependencies import get_current_user, require_admin, require_manager
+from dependencies import get_current_user, require_admin, require_management_or_hr, require_manager
 from moodle_api import (
     MoodleAPIError,
     list_moodle_courses_for_editing_teacher,
@@ -46,8 +46,8 @@ def _resolve_moodle_user(
     current: User,
     user_id: Optional[int],
 ) -> tuple[User, int]:
-    """Пользователь, для которого запрашиваем Moodle: сам пользователь или выбранный менеджером."""
-    if user_id is not None and current.role in ("admin", "manager"):
+    """Пользователь, для которого запрашиваем Moodle: сам пользователь или выбранный руководителем/HR."""
+    if user_id is not None and current.role in ("admin", "hr", "manager"):
         target = db.query(User).filter(User.id == user_id, User.role == "user").first()
         if not target:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
@@ -126,7 +126,7 @@ def get_only_users(
 
 
 @router.get("/moodle/courses", response_model=List[MoodleCourseResponse])
-def get_moodle_courses(current_user: dict = Depends(require_manager)):
+def get_moodle_courses(current_user: dict = Depends(require_management_or_hr)):
     """Курсы Moodle, где текущий пользователь зачислен с правами преподавателя с редактированием."""
     if not moodle_sync_enabled():
         raise HTTPException(
@@ -236,6 +236,10 @@ def read_own_info(
         username=user.username,
         email=user.email,
         role=user.role,
+        department_id=user.department_id,
+        department=user.department,
+        position=user.position,
+        manager_id=user.manager_id,
         current_competition_id=_user_current_competition(db, user.id),
         moodle_id=user.moodle_id,
     )
@@ -292,7 +296,7 @@ def get_rewards(current_user: dict = Depends(get_current_user), db: Session = De
 
 @router.get("/competitions", response_model=List[CompetitionResponse])
 def get_competitions(
-    current_user: dict = Depends(require_manager),
+    current_user: dict = Depends(require_management_or_hr),
     db: Session = Depends(get_db),
 ):
     return db.query(Competition).all()
@@ -562,7 +566,7 @@ def get_user_statistics(
     """Статистика по пользователю."""
     current = current_user["user"]
 
-    if user_id is not None and current.role in ("admin", "manager"):
+    if user_id is not None and current.role in ("admin", "hr", "manager"):
         target_user = db.query(User).filter(User.id == user_id, User.role == "user").first()
         if not target_user:
             raise HTTPException(status_code=404, detail="Пользователь не найден")

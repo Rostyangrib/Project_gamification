@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from database import (
+    Department,
     HrSignal,
     MoodleEnrollment,
     MoodleSyncState,
@@ -165,7 +166,15 @@ def cohort_query(db: Session, actor: User, filters: dict[str, Any], period: Peri
     query = query.filter(or_(User.employment_ended_at.is_(None), User.employment_ended_at >= start_aware))
     query = query.filter(or_(User.absence_until.is_(None), User.absence_until < start_aware))
     if actor.role == "manager":
-        query = query.filter(User.manager_id == actor.id)
+        managed_dept_ids = [
+            did for (did,) in db.query(Department.id).filter(Department.manager_id == actor.id).all()
+        ]
+        if managed_dept_ids:
+            query = query.filter(
+                or_(User.manager_id == actor.id, User.department_id.in_(managed_dept_ids))
+            )
+        else:
+            query = query.filter(User.manager_id == actor.id)
     if filters.get("department"):
         query = query.filter(User.department == filters["department"])
     if filters.get("position"):

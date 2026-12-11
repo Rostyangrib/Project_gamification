@@ -41,7 +41,7 @@ export default function ChatPage() {
   const { containerRef, width: dashboardWidth, isResizing, startResize, adjustWidth } = useHorizontalResize({ defaultWidth: DASHBOARD_DEFAULT_WIDTH, minWidth: DASHBOARD_MIN_WIDTH, maxWidth: DASHBOARD_MAX_WIDTH, storageKey: 'assistant-results-width-v2' })
   const selectedService = useMemo(() => services.find((item) => String(item.id) === selectedServiceId) ?? null, [services, selectedServiceId])
   const platformUrl = safeExternalUrl(selectedService?.url)
-  const canManageServices = user?.role === 'admin' || user?.role === 'manager'
+  const canManageServices = user?.role === 'admin' || user?.role === 'hr' || user?.role === 'manager'
 
   useGSAP(() => {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches

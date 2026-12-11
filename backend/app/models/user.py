@@ -7,16 +7,10 @@ class UserRole(str, enum.Enum):
     """Роли общей таблицы users в формате платформы геймификации."""
 
     ADMIN = "admin"
+    HR = "hr"
     MANAGER = "manager"
     EMPLOYEE = "user"
     GUEST = "guest"
-
-
-class Department(str, enum.Enum):
-    IT = "IT"
-    FINANCE = "FINANCE"
-    HR = "HR"
-    PUBLIC = "PUBLIC"
 
 
 class UserLocation(str, enum.Enum):
@@ -25,4 +19,4 @@ class UserLocation(str, enum.Enum):
     VPN = "vpn"
 
 
-__all__ = ["Department", "User", "UserLocation", "UserRole"]
+__all__ = ["User", "UserLocation", "UserRole"]
