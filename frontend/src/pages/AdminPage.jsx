@@ -22,9 +22,11 @@ import {
   ShieldIcon,
   CopyIcon,
   AlertTriangleIcon,
-  FilterIcon,
   ChevronIcon,
+  SettingsIcon,
 } from '../components/DashboardIcons.jsx';
+import hrStyles from '../styles/HrWorkspace.module.css';
+import adminStyles from '../styles/AdminWorkspace.module.css';
 
 // Хук доступности для модальных окон: блокировка скролла body и обработка клавиши Escape
 const useModalA11y = (isOpen, onClose) => {
@@ -59,8 +61,8 @@ const ROLE_CONFIG = {
   },
   hr: {
     label: 'HR',
-    badgeClass: 'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800',
-    avatarBg: 'bg-violet-600 text-white',
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
+    avatarBg: 'bg-sky-600 text-white',
     icon: UsersIcon,
   },
   manager: {
@@ -101,7 +103,6 @@ const AdminPage = () => {
   }, [setSearchParams]);
 
   // Данные
-  const [companyForm, setCompanyForm] = useState({ name: '', industry: '' });
   const [departments, setDepartments] = useState([]);
   const [departmentSearch, setDepartmentSearch] = useState('');
   const [rewardTypes, setRewardTypes] = useState([]);
@@ -144,10 +145,11 @@ const AdminPage = () => {
 
   useGSAP(() => {
     if (!isAuthenticated || user?.role !== 'admin' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!contentRef.current) return;
     gsap.fromTo(
       contentRef.current,
-      { autoAlpha: 0, scale: 0.995 },
-      { autoAlpha: 1, scale: 1, duration: 0.55, ease: 'power3.out', clearProps: 'opacity,visibility,transform' }
+      { autoAlpha: 0 },
+      { autoAlpha: 1, duration: 0.25, ease: 'power2.out', clearProps: 'opacity,visibility' }
     );
   }, { scope: pageRef, dependencies: [isAuthenticated, user?.role] });
 
@@ -174,18 +176,13 @@ const AdminPage = () => {
   const loadAllData = async () => {
     try {
       setLoading(true);
-      const [companyData, departmentsData, rewardTypesData, tagsData, taskStatusesData, usersData] = await Promise.all([
-        api.get('/company').catch(() => ({ name: '', industry: '' })),
+      const [departmentsData, rewardTypesData, tagsData, taskStatusesData, usersData] = await Promise.all([
         api.get('/departments').catch(() => []),
         api.get('/reward-types'),
         api.get('/tags'),
         api.get('/task-statuses'),
         api.get('/users'),
       ]);
-      setCompanyForm({
-        name: companyData?.name || '',
-        industry: companyData?.industry || '',
-      });
       setDepartments(departmentsData || []);
       setRewardTypes(rewardTypesData || []);
       setTags(tagsData || []);
@@ -199,29 +196,7 @@ const AdminPage = () => {
     }
   };
 
-  // ================= COMPANY & DEPARTMENTS CRUD =================
-  const handleSaveCompany = async (e) => {
-    e.preventDefault();
-    const name = companyForm.name.trim();
-    if (!name) {
-      showToast('error', 'Укажите название предприятия');
-      return;
-    }
-    try {
-      setActionLoading(true);
-      const saved = await api.put('/admin/company', {
-        name,
-        industry: companyForm.industry.trim(),
-      });
-      setCompanyForm({ name: saved.name || name, industry: saved.industry || '' });
-      showToast('success', 'Настройки предприятия сохранены');
-    } catch (err) {
-      showToast('error', err.message || 'Не удалось сохранить настройки предприятия');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
+  // ================= DEPARTMENTS CRUD =================
   const handleSaveDepartment = async (formData) => {
     try {
       setActionLoading(true);
@@ -621,8 +596,16 @@ const AdminPage = () => {
     return null;
   }
 
+  const adminTabs = [
+    { key: 'company', label: 'Подразделения', count: departments.length },
+    { key: 'users', label: 'Пользователи', count: allUsers.length },
+    { key: 'rewards', label: 'Типы наград', count: rewardTypes.length },
+    { key: 'tags', label: 'Теги компетенций', count: tags.length },
+    { key: 'statuses', label: 'Статусы задач', count: taskStatuses.length },
+  ];
+
   return (
-    <div ref={pageRef} className="min-h-[100dvh] bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-150">
+    <div ref={pageRef} className={`${hrStyles.page} ${hrStyles.workspacePage}`}>
       {/* Toast Notification */}
       {toast && (
         <div
@@ -647,21 +630,24 @@ const AdminPage = () => {
         </div>
       )}
 
-      <div ref={contentRef} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* ================= HEADER SECTION ================= */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-200/80 dark:border-slate-800/80">
-          <div>
-            <h1 className="platform-page-title text-slate-900 dark:text-white">
-              Панель администратора
-            </h1>
+      {/* ================= FLUSH 2-TIER WORKSPACE HEADER ================= */}
+      <header className={hrStyles.workspaceHeader}>
+        <div className={hrStyles.workspaceTopRow}>
+          <div className={hrStyles.workspaceTitleBlock}>
+            <span className={hrStyles.workspaceBadge} aria-hidden="true">
+              <SettingsIcon size={19} />
+            </span>
+            <div className={hrStyles.workspaceTitleCopy}>
+              <h1 className={hrStyles.workspaceTitle}>Администрирование</h1>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5 self-start md:self-auto">
+          <div className={hrStyles.workspaceActions}>
             <button
               type="button"
               onClick={loadAllData}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors duration-150 disabled:opacity-50 shadow-sm focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+              className={hrStyles.secondaryBtn}
               title="Обновить данные"
               aria-label="Обновить системные данные"
             >
@@ -669,15 +655,14 @@ const AdminPage = () => {
               <span>Обновить</span>
             </button>
 
-            {/* Quick Action Button Depending on Tab */}
             {activeTab === 'company' && (
               <button
                 type="button"
                 onClick={() => setModalState({ type: 'create_department', data: {} })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                className={hrStyles.primaryBtn}
                 aria-label="Создать новое подразделение"
               >
-                <PlusIcon size={16} />
+                <PlusIcon size={15} />
                 <span>Новое подразделение</span>
               </button>
             )}
@@ -686,10 +671,10 @@ const AdminPage = () => {
               <button
                 type="button"
                 onClick={() => setModalState({ type: 'create_user', data: {} })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                className={hrStyles.primaryBtn}
                 aria-label="Создать нового пользователя"
               >
-                <PlusIcon size={16} />
+                <PlusIcon size={15} />
                 <span>Новый пользователь</span>
               </button>
             )}
@@ -698,10 +683,10 @@ const AdminPage = () => {
               <button
                 type="button"
                 onClick={() => setModalState({ type: 'create_reward', data: {} })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                className={hrStyles.primaryBtn}
                 aria-label="Создать тип награды"
               >
-                <PlusIcon size={16} />
+                <PlusIcon size={15} />
                 <span>Создать награду</span>
               </button>
             )}
@@ -710,10 +695,10 @@ const AdminPage = () => {
               <button
                 type="button"
                 onClick={() => setModalState({ type: 'create_tag', data: {} })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                className={hrStyles.primaryBtn}
                 aria-label="Создать новый тег"
               >
-                <PlusIcon size={16} />
+                <PlusIcon size={15} />
                 <span>Создать тег</span>
               </button>
             )}
@@ -722,303 +707,188 @@ const AdminPage = () => {
               <button
                 type="button"
                 onClick={() => setModalState({ type: 'create_status', data: {} })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                className={hrStyles.primaryBtn}
                 aria-label="Создать статус задачи"
               >
-                <PlusIcon size={16} />
+                <PlusIcon size={15} />
                 <span>Новый статус</span>
               </button>
             )}
           </div>
         </div>
-        {/* ================= WORKSPACE TABS ================= */}
-        <div
-          role="tablist"
-          aria-label="Разделы панели администратора"
-          className="flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-900/90 rounded-xl border border-slate-200 dark:border-slate-800 w-full sm:w-max my-6 overflow-x-auto"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'company'}
-            onClick={() => setActiveTab('company')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
-              activeTab === 'company'
-                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <BuildingIcon size={16} />
-            <span>Предприятие и отделы</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                activeTab === 'company'
-                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {departments.length}
-            </span>
-          </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'users'}
-            onClick={() => setActiveTab('users')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
-              activeTab === 'users'
-                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
+        <div className={hrStyles.workspaceTabsRow}>
+          <nav
+            role="tablist"
+            aria-label="Разделы панели администратора"
+            className={hrStyles.workspaceTabs}
           >
-            <UsersIcon size={16} />
-            <span>Пользователи</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                activeTab === 'users'
-                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {allUsers.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'rewards'}
-            onClick={() => setActiveTab('rewards')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
-              activeTab === 'rewards'
-                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <TrophyIcon size={16} />
-            <span>Типы наград</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                activeTab === 'rewards'
-                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {rewardTypes.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'tags'}
-            onClick={() => setActiveTab('tags')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
-              activeTab === 'tags'
-                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <TagIcon size={16} />
-            <span>Теги компетенций</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                activeTab === 'tags'
-                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {tags.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'statuses'}
-            onClick={() => setActiveTab('statuses')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none ${
-              activeTab === 'statuses'
-                ? 'bg-white dark:bg-slate-800 text-[#f04a2d] dark:text-[#ff785f] shadow-sm font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <WorkflowIcon size={16} />
-            <span>Статусы задач</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                activeTab === 'statuses'
-                  ? 'bg-[#f04a2d]/10 text-[#f04a2d] dark:bg-[#f04a2d]/20 dark:text-[#ff785f]'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {taskStatuses.length}
-            </span>
-          </button>
-        </div>
-
-        {/* ================= TAB 0: ПРЕДПРИЯТИЕ И ОТДЕЛЫ ================= */}
-        {activeTab === 'company' && (
-          <div className="space-y-6">
-            <form
-              onSubmit={handleSaveCompany}
-              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-5 shadow-sm"
-            >
-              <div className="mb-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <BuildingIcon size={18} className="text-[#f04a2d] dark:text-[#ff785f]" />
-                    Профиль предприятия
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Настройте название организации и отрасль — система адаптируется под структуру вашего предприятия
-                  </p>
-                </div>
+            {adminTabs.map((item) => {
+              const isActive = activeTab === item.key;
+              return (
                 <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] active:bg-[#c9351b] text-white shadow-sm transition-colors duration-150 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none self-start sm:self-auto"
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(item.key)}
+                  className={`${hrStyles.workspaceTab} ${hrStyles.workspaceTabBtn} ${
+                    isActive ? hrStyles.workspaceTabActive : ''
+                  }`}
                 >
-                  <CheckIcon size={14} />
-                  <span>{actionLoading ? 'Сохранение...' : 'Сохранить настройки'}</span>
+                  <span>{item.label}</span>
+                  <span className={hrStyles.workspaceTabCount}>{item.count}</span>
                 </button>
-              </div>
+              );
+            })}
+          </nav>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="company-name-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Название предприятия *
-                  </label>
-                  <input
-                    id="company-name-input"
-                    type="text"
-                    required
-                    maxLength={200}
-                    value={companyForm.name}
-                    onChange={(e) => setCompanyForm((prev) => ({ ...prev, name: e.target.value }))}
-                    placeholder="Например: АО «ТехноПром» или Завод №1"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="company-industry-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Отрасль
-                  </label>
-                  <input
-                    id="company-industry-input"
-                    type="text"
-                    maxLength={160}
-                    value={companyForm.industry}
-                    onChange={(e) => setCompanyForm((prev) => ({ ...prev, industry: e.target.value }))}
-                    placeholder="Например: Машиностроение, Энергетика, ИТ, Логистика"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
-                  />
-                </div>
+          {/* Inline section filters */}
+          <div className={hrStyles.workspaceInlineFilters}>
+            {activeTab === 'company' && (
+              <div className={`${hrStyles.workspaceSearchWrap} ${adminStyles.adminSearchWrap}`}>
+                <span className={hrStyles.searchIcon}>
+                  <SearchIcon size={15} />
+                </span>
+                <input
+                  type="search"
+                  id="department-search-input"
+                  className={`${hrStyles.input} ${hrStyles.workspaceSearchInput}`}
+                  placeholder="Поиск подразделений..."
+                  value={departmentSearch}
+                  onChange={(e) => setDepartmentSearch(e.target.value)}
+                  aria-label="Поиск подразделений"
+                />
               </div>
-            </form>
+            )}
 
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-md">
-                  <SearchIcon
-                    size={15}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
-                  <input
-                    type="text"
-                    id="department-search-input"
-                    placeholder="Поиск по подразделениям, цехам или руководителям..."
-                    value={departmentSearch}
-                    onChange={(e) => setDepartmentSearch(e.target.value)}
-                    className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 transition-colors duration-150"
-                    aria-label="Поиск подразделений"
-                  />
+            {activeTab === 'rewards' && (
+              <div className={`${hrStyles.workspaceSearchWrap} ${adminStyles.adminSearchWrap}`}>
+                <span className={hrStyles.searchIcon}>
+                  <SearchIcon size={15} />
+                </span>
+                <input
+                  type="search"
+                  id="reward-search-input"
+                  className={`${hrStyles.input} ${hrStyles.workspaceSearchInput}`}
+                  placeholder="Поиск наград..."
+                  value={rewardSearch}
+                  onChange={(e) => setRewardSearch(e.target.value)}
+                  aria-label="Поиск типов наград по названию, коду или описанию"
+                />
+              </div>
+            )}
+
+            {activeTab === 'tags' && (
+              <div className={`${hrStyles.workspaceSearchWrap} ${adminStyles.adminSearchWrap}`}>
+                <span className={hrStyles.searchIcon}>
+                  <SearchIcon size={15} />
+                </span>
+                <input
+                  type="search"
+                  id="tag-filter-input"
+                  className={`${hrStyles.input} ${hrStyles.workspaceSearchInput}`}
+                  placeholder="Поиск тегов..."
+                  value={tagSearch}
+                  onChange={(e) => setTagSearch(e.target.value)}
+                  aria-label="Поиск тегов компетенций"
+                />
+              </div>
+            )}
+
+            {activeTab === 'statuses' && (
+              <div className={`${hrStyles.workspaceSearchWrap} ${adminStyles.adminSearchWrap}`}>
+                <span className={hrStyles.searchIcon}>
+                  <SearchIcon size={15} />
+                </span>
+                <input
+                  type="search"
+                  id="status-search-input"
+                  className={`${hrStyles.input} ${hrStyles.workspaceSearchInput}`}
+                  placeholder="Поиск статусов..."
+                  value={statusSearch}
+                  onChange={(e) => setStatusSearch(e.target.value)}
+                  aria-label="Поиск статусов задач"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div ref={contentRef} className={hrStyles.workspaceBody}>
+        {/* ================= TAB 0: ПОДРАЗДЕЛЕНИЯ ================= */}
+        {activeTab === 'company' && (
+          <section className={hrStyles.profileTabPane} aria-label="Подразделения">
+            <div className={hrStyles.profileTabScroll}>
+              {filteredDepartments.length === 0 ? (
+                <div className={hrStyles.emptyState}>
+                  <p className={hrStyles.emptyText}>
+                    {departmentSearch
+                      ? 'По заданному запросу подразделения не найдены.'
+                      : 'Подразделения ещё не добавлены. Создайте отделы или цеха предприятия.'}
+                  </p>
                   {departmentSearch && (
                     <button
                       type="button"
                       onClick={() => setDepartmentSearch('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                      aria-label="Очистить поиск подразделений"
+                      className={hrStyles.secondaryBtn}
                     >
-                      <CloseIcon size={13} />
+                      Сбросить поиск
                     </button>
                   )}
                 </div>
-
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Подразделений: <strong className="text-slate-800 dark:text-slate-200">{filteredDepartments.length}</strong>
-                </span>
-              </div>
-
-              {filteredDepartments.length === 0 ? (
-                <div className="text-center py-14 px-4">
-                  <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
-                    <BuildingIcon size={24} />
-                  </div>
-                  <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    Подразделения не найдены
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-                    {departmentSearch
-                      ? 'Попробуйте изменить поисковый запрос.'
-                      : 'Добавьте цеха, отделы или филиалы предприятия и назначьте им руководителей.'}
-                  </p>
-                </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                <div className={hrStyles.tableScroll}>
+                  <table className={`${hrStyles.dataTable} ${hrStyles.profileFullTable}`}>
                     <thead>
-                      <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
-                        <th className="py-3 px-4 font-semibold">Подразделение / Цех</th>
-                        <th className="py-3 px-4 font-semibold">Руководитель</th>
-                        <th className="py-3 px-4 font-semibold">Сотрудников</th>
-                        <th className="py-3 px-4 font-semibold text-right">Действия</th>
+                      <tr>
+                        <th><span className={hrStyles.colHeaderPill}>Подразделение / Цех</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Руководитель</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Сотрудников</span></th>
+                        <th className={hrStyles.alignRight}><span className={hrStyles.colHeaderPill}>Действия</span></th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                    <tbody>
                       {filteredDepartments.map((dept) => (
-                        <tr
-                          key={dept.id}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
-                        >
-                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                            {dept.name}
+                        <tr key={dept.id}>
+                          <td>
+                            <span className={hrStyles.cellPrimary}>{dept.name}</span>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                          <td>
                             {dept.manager_name ? (
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                {dept.manager_name}
+                              <span className={adminStyles.adminManagerInline}>
+                                <span className={`${hrStyles.staffingDot} ${hrStyles.dotGreen}`} aria-hidden="true" />
+                                <span>{dept.manager_name}</span>
                               </span>
                             ) : (
-                              <span className="text-slate-400 italic">Не назначен</span>
+                              <span className={adminStyles.adminMutedItalic}>Не назначен</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                          <td>
+                            <span className={adminStyles.adminCountPill}>
                               {dept.employees_count || 0}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
+                          <td className={hrStyles.alignRight}>
+                            <div className={adminStyles.adminIconActionRow}>
                               <button
                                 type="button"
                                 onClick={() => setModalState({ type: 'edit_department', data: dept })}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                                className={hrStyles.iconBtn}
                                 title="Редактировать подразделение"
                                 aria-label={`Редактировать подразделение ${dept.name}`}
                               >
-                                <EditIcon size={15} />
+                                <EditIcon size={14} />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteDepartment(dept)}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                                className={hrStyles.dangerIconBtn}
                                 title="Удалить подразделение"
                                 aria-label={`Удалить подразделение ${dept.name}`}
                               >
-                                <TrashIcon size={15} />
+                                <TrashIcon size={14} />
                               </button>
                             </div>
                           </td>
@@ -1029,92 +899,68 @@ const AdminPage = () => {
                 </div>
               )}
             </div>
-          </div>
+          </section>
         )}
 
         {/* ================= TAB 1: ПОЛЬЗОВАТЕЛИ (USER MANAGEMENT) ================= */}
         {activeTab === 'users' && (
-          <div className="space-y-4">
-            {/* Toolbar: Search, Role Filter, Sorter */}
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <div className="relative flex-1">
-                  <SearchIcon
-                    size={16}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
+          <section className={hrStyles.profileTabPane} aria-label="Управление пользователями">
+            <div className={adminStyles.usersFilterBar}>
+              <div className={adminStyles.usersFilterControls}>
+                <div className={`${hrStyles.workspaceSearchWrap} ${adminStyles.usersSearchWrap}`}>
+                  <span className={hrStyles.searchIcon}>
+                    <SearchIcon size={15} />
+                  </span>
                   <input
-                    type="text"
+                    type="search"
                     id="user-search-input"
-                    placeholder="Поиск по имени, email, логину, отделу или должности..."
+                    className={`${hrStyles.input} ${hrStyles.workspaceSearchInput}`}
+                    placeholder="Поиск по имени, email, логину, отделу..."
                     value={userSearchText}
                     onChange={(e) => setUserSearchText(e.target.value)}
-                    className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
                     aria-label="Поиск пользователей по имени, фамилии, email, логину, отделу или должности"
                   />
-                  {userSearchText && (
-                    <button
-                      type="button"
-                      onClick={() => setUserSearchText('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                      aria-label="Очистить поисковый запрос пользователей"
-                    >
-                      <CloseIcon size={14} />
-                    </button>
-                  )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <FilterIcon size={15} className="text-slate-400 hidden sm:block" />
-                  <label htmlFor="user-role-filter" className="sr-only">Фильтр по ролям</label>
-                  <select
-                    id="user-role-filter"
-                    value={userRoleFilter}
-                    onChange={(e) => setUserRoleFilter(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
-                  >
-                    <option value="all">Все роли ({allUsers.length})</option>
-                    <option value="admin">Администраторы ({roleStats.admin})</option>
-                    <option value="hr">HR ({roleStats.hr})</option>
-                    <option value="manager">Руководители ({roleStats.manager})</option>
-                    <option value="user">Сотрудники ({roleStats.user})</option>
-                  </select>
+                <label htmlFor="user-role-filter" className="sr-only">Фильтр по ролям</label>
+                <select
+                  id="user-role-filter"
+                  value={userRoleFilter}
+                  onChange={(e) => setUserRoleFilter(e.target.value)}
+                  className={`${hrStyles.select} ${hrStyles.workspaceFilterSelect} ${adminStyles.adminSelectCompact}`}
+                >
+                  <option value="all">Все роли ({allUsers.length})</option>
+                  <option value="admin">Администраторы ({roleStats.admin})</option>
+                  <option value="hr">HR ({roleStats.hr})</option>
+                  <option value="manager">Руководители ({roleStats.manager})</option>
+                  <option value="user">Сотрудники ({roleStats.user})</option>
+                </select>
 
-                  <label htmlFor="user-sort-by" className="sr-only">Сортировка пользователей</label>
-                  <select
-                    id="user-sort-by"
-                    value={userSortBy}
-                    onChange={(e) => setUserSortBy(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150"
-                  >
-                    <option value="name_asc">Имя (А → Я)</option>
-                    <option value="name_desc">Имя (Я → А)</option>
-                    <option value="role">По роли</option>
-                    <option value="id_desc">Сначала новые</option>
-                  </select>
-                </div>
+                <label htmlFor="user-sort-by" className="sr-only">Сортировка пользователей</label>
+                <select
+                  id="user-sort-by"
+                  value={userSortBy}
+                  onChange={(e) => setUserSortBy(e.target.value)}
+                  className={`${hrStyles.select} ${hrStyles.workspaceFilterSelect} ${adminStyles.adminSelectCompact}`}
+                >
+                  <option value="name_asc">Имя (А → Я)</option>
+                  <option value="name_desc">Имя (Я → А)</option>
+                  <option value="role">По роли</option>
+                  <option value="id_desc">Сначала новые</option>
+                </select>
               </div>
 
-              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between sm:justify-end gap-2">
-                <span>
-                  Найдено: <strong className="text-slate-800 dark:text-slate-200">{filteredUsers.length}</strong> из {allUsers.length}
-                </span>
-              </div>
+              <span className={adminStyles.usersFilterMeta}>
+                Найдено: <strong>{filteredUsers.length}</strong> из {allUsers.length}
+              </span>
             </div>
 
-            {/* Users Data Table */}
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
+            <div className={hrStyles.profileTabScroll}>
               {filteredUsers.length === 0 ? (
-                <div className="text-center py-16 px-4">
-                  <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
-                    <UsersIcon size={24} />
-                  </div>
-                  <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    Пользователи не найдены
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
+                <div className={hrStyles.emptyState}>
+                  <p className={hrStyles.emptyText}>
                     {userSearchText || userRoleFilter !== 'all'
-                      ? 'Попробуйте сбросить параметры поиска или фильтр по ролям.'
+                      ? 'По заданным параметрам пользователи не найдены.'
                       : 'В системе пока нет зарегистрированных пользователей.'}
                   </p>
                   {(userSearchText || userRoleFilter !== 'all') && (
@@ -1124,599 +970,513 @@ const AdminPage = () => {
                         setUserSearchText('');
                         setUserRoleFilter('all');
                       }}
-                      className="mt-4 px-3 py-1.5 text-xs rounded-lg font-medium text-[#f04a2d] dark:text-[#ff785f] hover:bg-[#f04a2d]/10 border border-[#f04a2d]/30 transition-colors duration-150"
+                      className={hrStyles.secondaryBtn}
                     >
                       Сбросить фильтры
                     </button>
                   )}
                 </div>
               ) : (
-                <>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
-                          <th className="py-3 px-4 font-semibold">Пользователь</th>
-                          <th className="py-3 px-4 font-semibold">Email</th>
-                          <th className="py-3 px-4 font-semibold">Подразделение и должность</th>
-                          <th className="py-3 px-4 font-semibold">Роль в системе</th>
-                          <th className="py-3 px-4 font-semibold">Moodle ID</th>
-                          <th className="py-3 px-4 font-semibold text-right">Действия</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                        {paginatedUsers.map((u) => {
-                          const roleConf = ROLE_CONFIG[u.role] || ROLE_CONFIG.user;
-                          const managerObj = u.manager_id ? usersById.get(u.manager_id) : null;
-                          const managerName = managerObj
-                            ? `${managerObj.first_name || ''} ${managerObj.last_name || ''}`.trim() || managerObj.username
-                            : null;
-                          const initials =
-                            [u.first_name, u.last_name]
-                              .filter(Boolean)
-                              .map((p) => p[0])
-                              .join('')
-                              .slice(0, 2)
-                              .toUpperCase() || 'U';
+                <div className={hrStyles.tableScroll}>
+                  <table className={`${hrStyles.dataTable} ${hrStyles.profileFullTable}`}>
+                    <thead>
+                      <tr>
+                        <th><span className={hrStyles.colHeaderPill}>Пользователь</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Email</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Подразделение и должность</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Роль в системе</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Moodle ID</span></th>
+                        <th className={hrStyles.alignRight}><span className={hrStyles.colHeaderPill}>Действия</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paginatedUsers.map((u) => {
+                        const roleConf = ROLE_CONFIG[u.role] || ROLE_CONFIG.user;
+                        const managerObj = u.manager_id ? usersById.get(u.manager_id) : null;
+                        const managerName = managerObj
+                          ? `${managerObj.first_name || ''} ${managerObj.last_name || ''}`.trim() || managerObj.username
+                          : null;
+                        const initials =
+                          [u.first_name, u.last_name]
+                            .filter(Boolean)
+                            .map((p) => p[0])
+                            .join('')
+                            .slice(0, 2)
+                            .toUpperCase() || 'U';
 
-                          return (
-                            <tr
-                              key={u.id}
-                              className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
-                            >
-                              <td className="py-3.5 px-4">
-                                <div className="flex items-center gap-3">
-                                  <div
-                                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 shadow-sm ${roleConf.avatarBg}`}
-                                  >
-                                    {initials}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className="font-semibold text-slate-900 dark:text-white truncate">
-                                      {u.first_name} {u.last_name}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
-                                      @{u.username || `user_${u.id}`}
-                                    </div>
-                                  </div>
+                        return (
+                          <tr key={u.id}>
+                            <td>
+                              <div className={adminStyles.adminUserCell}>
+                                <div className={`${adminStyles.adminUserAvatar} ${roleConf.avatarBg}`}>
+                                  {initials}
                                 </div>
-                              </td>
-
-                              <td className="py-3.5 px-4">
-                                <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                                  <span className="truncate max-w-[200px]">{u.email}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyEmail(u.email, u.id)}
-                                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors duration-150 p-1 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                                    title="Копировать email"
-                                    aria-label={`Копировать email ${u.email}`}
-                                  >
-                                    {copiedEmailId === u.id ? (
-                                      <CheckIcon size={13} className="text-emerald-500" />
-                                    ) : (
-                                      <CopyIcon size={13} />
-                                    )}
-                                  </button>
+                                <div className={adminStyles.adminUserCopy}>
+                                  <span className={hrStyles.cellPrimary}>
+                                    {u.first_name} {u.last_name}
+                                  </span>
+                                  <span className={adminStyles.adminUserHandle}>
+                                    @{u.username || `user_${u.id}`}
+                                  </span>
                                 </div>
-                              </td>
+                              </div>
+                            </td>
 
-                              <td className="py-3.5 px-4">
-                                <div className="min-w-0">
-                                  <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[220px]">
-                                    {u.department || <span className="text-slate-400 italic font-normal">Отдел не указан</span>}
-                                  </div>
-                                  {(u.position || managerName) && (
-                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
-                                      {[u.position, managerName ? `Рук.: ${managerName}` : null].filter(Boolean).join(' • ')}
-                                    </div>
-                                  )}
-                                </div>
-                              </td>
-
-                              <td className="py-3.5 px-4">
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${roleConf.badgeClass}`}
-                                >
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                                  {roleConf.label}
+                            <td>
+                              <div className={adminStyles.adminEmailInline}>
+                                <span className={adminStyles.adminEmailText} title={u.email}>
+                                  {u.email}
                                 </span>
-                              </td>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyEmail(u.email, u.id)}
+                                  className={adminStyles.adminCopyBtn}
+                                  title="Копировать email"
+                                  aria-label={`Копировать email ${u.email}`}
+                                >
+                                  {copiedEmailId === u.id ? (
+                                    <CheckIcon size={13} className="text-emerald-500" />
+                                  ) : (
+                                    <CopyIcon size={13} />
+                                  )}
+                                </button>
+                              </div>
+                            </td>
 
-                              <td className="py-3.5 px-4">
-                                {u.moodle_id ? (
-                                  <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                    #{u.moodle_id}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-500 dark:text-slate-400 text-[11px] italic">
-                                    Не привязан
-                                  </span>
-                                )}
-                              </td>
+                            <td>
+                              <span className={hrStyles.cellPrimary}>
+                                {u.department || <span className={adminStyles.adminMutedItalic}>Отдел не указан</span>}
+                              </span>
+                              {(u.position || managerName) && (
+                                <span className={hrStyles.cellSecondary}>
+                                  {[u.position, managerName ? `Рук.: ${managerName}` : null].filter(Boolean).join(' · ')}
+                                </span>
+                              )}
+                            </td>
 
-                              <td className="py-3.5 px-4 text-right">
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setModalState({ type: 'edit_user', data: u })}
-                                    className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                                    title="Редактировать пользователя"
-                                    aria-label={`Редактировать пользователя ${u.first_name} ${u.last_name}`}
-                                  >
-                                    <EditIcon size={15} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteUser(u)}
-                                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
-                                    title="Удалить пользователя"
-                                    aria-label={`Удалить пользователя ${u.first_name} ${u.last_name}`}
-                                  >
-                                    <TrashIcon size={15} />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                            <td>
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${roleConf.badgeClass}`}
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                {roleConf.label}
+                              </span>
+                            </td>
 
-                  {/* Табличная пагинация */}
-                  {filteredUsers.length > USERS_PER_PAGE && (
-                    <div className="px-4 py-3 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-                      <div>
-                        Показано{' '}
-                        <strong className="text-slate-800 dark:text-slate-200">
-                          {(userPage - 1) * USERS_PER_PAGE + 1}–
-                          {Math.min(userPage * USERS_PER_PAGE, filteredUsers.length)}
-                        </strong>{' '}
-                        из <strong className="text-slate-800 dark:text-slate-200">{filteredUsers.length}</strong> пользователей
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setUserPage((p) => Math.max(1, p - 1))}
-                          disabled={userPage <= 1}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                          aria-label="Предыдущая страница пользователей"
-                        >
-                          <ChevronIcon direction="left" size={14} />
-                          <span>Назад</span>
-                        </button>
-                        <span className="px-2 font-medium text-slate-700 dark:text-slate-300">
-                          Стр. {userPage} из {totalUserPages}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setUserPage((p) => Math.min(totalUserPages, p + 1))}
-                          disabled={userPage >= totalUserPages}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                          aria-label="Следующая страница пользователей"
-                        >
-                          <span>Вперед</span>
-                          <ChevronIcon direction="right" size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
+                            <td>
+                              {u.moodle_id ? (
+                                <span className={adminStyles.adminMonoPill}>#{u.moodle_id}</span>
+                              ) : (
+                                <span className={adminStyles.adminMutedItalic}>Не привязан</span>
+                              )}
+                            </td>
+
+                            <td className={hrStyles.alignRight}>
+                              <div className={adminStyles.adminIconActionRow}>
+                                <button
+                                  type="button"
+                                  onClick={() => setModalState({ type: 'edit_user', data: u })}
+                                  className={hrStyles.iconBtn}
+                                  title="Редактировать пользователя"
+                                  aria-label={`Редактировать пользователя ${u.first_name} ${u.last_name}`}
+                                >
+                                  <EditIcon size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUser(u)}
+                                  className={hrStyles.dangerIconBtn}
+                                  title="Удалить пользователя"
+                                  aria-label={`Удалить пользователя ${u.first_name} ${u.last_name}`}
+                                >
+                                  <TrashIcon size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
-          </div>
+
+            {filteredUsers.length > USERS_PER_PAGE && (
+              <div className={adminStyles.paginationBar}>
+                <div>
+                  Показано{' '}
+                  <strong>
+                    {(userPage - 1) * USERS_PER_PAGE + 1}–
+                    {Math.min(userPage * USERS_PER_PAGE, filteredUsers.length)}
+                  </strong>{' '}
+                  из <strong>{filteredUsers.length}</strong> пользователей
+                </div>
+                <div className={adminStyles.paginationControls}>
+                  <button
+                    type="button"
+                    onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                    disabled={userPage <= 1}
+                    className={`${hrStyles.secondaryBtn} ${hrStyles.secondaryBtnSm}`}
+                    aria-label="Предыдущая страница пользователей"
+                  >
+                    <ChevronIcon direction="left" size={14} />
+                    <span>Назад</span>
+                  </button>
+                  <span>
+                    Стр. <strong>{userPage}</strong> из <strong>{totalUserPages}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUserPage((p) => Math.min(totalUserPages, p + 1))}
+                    disabled={userPage >= totalUserPages}
+                    className={`${hrStyles.secondaryBtn} ${hrStyles.secondaryBtnSm}`}
+                    aria-label="Следующая страница пользователей"
+                  >
+                    <span>Вперед</span>
+                    <ChevronIcon direction="right" size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
         )}
 
         {/* ================= TAB 2: ТИПЫ НАГРАД (REWARD TYPES) ================= */}
         {activeTab === 'rewards' && (
-          <div className="space-y-4">
-            {/* Toolbar */}
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-md">
-                <SearchIcon
-                  size={16}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="text"
-                  id="reward-search-input"
-                  placeholder="Поиск наград по названию, коду или описанию..."
-                  value={rewardSearch}
-                  onChange={(e) => setRewardSearch(e.target.value)}
-                  className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
-                  aria-label="Поиск типов наград по названию, коду или описанию"
-                />
-                {rewardSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setRewardSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    aria-label="Очистить поиск наград"
-                  >
-                    <CloseIcon size={14} />
-                  </button>
-                )}
-              </div>
-
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Всего типов: <strong className="text-slate-800 dark:text-slate-200">{filteredRewardTypes.length}</strong>
-              </div>
-            </div>
-
-            {/* Reward Cards Grid */}
-            {filteredRewardTypes.length === 0 ? (
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-12 text-center">
-                <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-500 flex items-center justify-center mx-auto mb-3">
-                  <TrophyIcon size={24} />
+          <section className={hrStyles.profileTabPane} aria-label="Типы наград">
+            <div className={hrStyles.profileTabScroll}>
+              {filteredRewardTypes.length === 0 ? (
+                <div className={hrStyles.emptyState}>
+                  <p className={hrStyles.emptyText}>
+                    {rewardSearch
+                      ? 'По заданному запросу типы наград не найдены.'
+                      : 'Создайте первый тип награды для геймификации достижений сотрудников.'}
+                  </p>
+                  {rewardSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => setRewardSearch('')}
+                      className={hrStyles.secondaryBtn}
+                    >
+                      Сбросить поиск
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setModalState({ type: 'create_reward', data: {} })}
+                      className={hrStyles.primaryBtn}
+                    >
+                      <PlusIcon size={15} />
+                      <span>Создать тип награды</span>
+                    </button>
+                  )}
                 </div>
-                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  Типы наград не найдены
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-                  Создайте первый тип награды для геймификации достижений сотрудников.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setModalState({ type: 'create_reward', data: {} })}
-                  className="mt-4 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#f04a2d] hover:bg-[#dc3e23] text-white transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                >
-                  + Создать тип награды
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredRewardTypes.map((rt) => (
-                  <div
-                    key={rt.id}
-                    className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-colors duration-150 flex flex-col justify-between group"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-500 border border-amber-200/70 dark:border-amber-800/40 flex items-center justify-center shrink-0">
-                            <TrophyIcon size={18} />
+              ) : (
+                <div className={adminStyles.canvasArea}>
+                  <div className={adminStyles.rewardsGrid}>
+                    {filteredRewardTypes.map((rt) => (
+                      <div
+                        key={rt.id}
+                        className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-colors duration-150 flex flex-col justify-between group"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-500 border border-amber-200/70 dark:border-amber-800/40 flex items-center justify-center shrink-0">
+                                <TrophyIcon size={18} />
+                              </div>
+                              <div>
+                                <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                                  {rt.name}
+                                </h3>
+                                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                                  {rt.code}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity duration-150">
+                              <button
+                                type="button"
+                                onClick={() => setModalState({ type: 'edit_reward', data: rt })}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                                title="Редактировать"
+                                aria-label={`Редактировать тип награды ${rt.name}`}
+                              >
+                                <EditIcon size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRewardType(rt)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                                title="Удалить"
+                                aria-label={`Удалить тип награды ${rt.name}`}
+                              >
+                                <TrashIcon size={14} />
+                              </button>
+                            </div>
                           </div>
-                          <div>
-                            <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                              {rt.name}
-                            </h3>
-                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                              {rt.code}
-                            </span>
+
+                          <div className="mt-3 text-xs text-slate-600 dark:text-slate-400 line-clamp-3 min-h-[36px]">
+                            {rt.description || (
+                              <span className="text-slate-500 dark:text-slate-400 italic">
+                                Описание не указано
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity duration-150">
-                          <button
-                            type="button"
-                            onClick={() => setModalState({ type: 'edit_reward', data: rt })}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                            title="Редактировать"
-                            aria-label={`Редактировать тип награды ${rt.name}`}
-                          >
-                            <EditIcon size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRewardType(rt)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
-                            title="Удалить"
-                            aria-label={`Удалить тип награды ${rt.name}`}
-                          >
-                            <TrashIcon size={14} />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="mt-3 text-xs text-slate-600 dark:text-slate-400 line-clamp-3 min-h-[36px]">
-                        {rt.description || (
-                          <span className="text-slate-500 dark:text-slate-400 italic">
-                            Описание не указано
+                        <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>ID: <code className="font-mono text-slate-700 dark:text-slate-300">#{rt.id}</code></span>
+                          <span className="font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            {rt.code}
                           </span>
-                        )}
+                        </div>
                       </div>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>ID: <code className="font-mono text-slate-700 dark:text-slate-300">#{rt.id}</code></span>
-                      <span className="font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                        {rt.code}
-                      </span>
-                    </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                </div>
+              )}
+            </div>
+          </section>
         )}
 
         {/* ================= TAB 3: ТЕГИ (TAGS & SKILLS) ================= */}
         {activeTab === 'tags' && (
-          <div className="space-y-4">
-            {/* Search & Filter Bar */}
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-md">
-                <SearchIcon
-                  size={15}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="text"
-                  id="tag-filter-input"
-                  placeholder="Поиск по тегам компетенций..."
-                  value={tagSearch}
-                  onChange={(e) => setTagSearch(e.target.value)}
-                  className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 focus:border-[#f04a2d] transition-colors duration-150 placeholder:text-slate-400"
-                  aria-label="Поиск тегов компетенций"
-                />
-                {tagSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setTagSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    aria-label="Очистить поиск тегов"
-                  >
-                    <CloseIcon size={13} />
-                  </button>
-                )}
-              </div>
-
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Всего тегов: <strong className="text-slate-800 dark:text-slate-200">{filteredTags.length}</strong>
-              </div>
-            </div>
-
-            {/* Tags Cloud / Grid */}
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-6 shadow-sm">
-              <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-2">
-                  <TagIcon size={18} className="text-cyan-600 dark:text-cyan-400" />
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Справочник тегов задач и компетенций
-                  </h3>
+          <section className={hrStyles.profileTabPane} aria-label="Теги компетенций">
+            <div className={hrStyles.profileTabScroll}>
+              <div className={adminStyles.canvasArea}>
+                <div className={adminStyles.tagsHeaderRow}>
+                  <h2 className={adminStyles.tagsHeaderTitle}>
+                    <TagIcon size={16} className="text-cyan-600 dark:text-cyan-400" />
+                    <span>Справочник тегов задач и компетенций</span>
+                  </h2>
+                  <span className={adminStyles.tagsMeta}>
+                    Всего: {filteredTags.length}
+                  </span>
                 </div>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Всего: {filteredTags.length}
-                </span>
-              </div>
 
-              {filteredTags.length === 0 ? (
-                <div className="text-center py-12">
-                  <TagIcon size={28} className="text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Теги не найдены.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2.5">
-                  {filteredTags.map((tag) => {
-                    const isInlineEditing = inlineEditingTag?.id === tag.id;
+                {filteredTags.length === 0 ? (
+                  <div className={hrStyles.emptyState}>
+                    <p className={hrStyles.emptyText}>
+                      {tagSearch ? 'По заданному запросу теги не найдены.' : 'Теги ещё не созданы.'}
+                    </p>
+                    {tagSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setTagSearch('')}
+                        className={hrStyles.secondaryBtn}
+                      >
+                        Сбросить поиск
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2.5">
+                    {filteredTags.map((tag) => {
+                      const isInlineEditing = inlineEditingTag?.id === tag.id;
 
-                    if (isInlineEditing) {
+                      if (isInlineEditing) {
+                        return (
+                          <div
+                            key={tag.id}
+                            className="inline-flex items-center gap-1.5 p-1 rounded-lg border border-[#f04a2d] bg-[#f04a2d]/5 dark:bg-[#f04a2d]/10"
+                          >
+                            <input
+                              type="text"
+                              value={inlineEditingTag.name}
+                              onChange={(e) =>
+                                setInlineEditingTag({ ...inlineEditingTag, name: e.target.value })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleUpdateTagInline(tag.id, inlineEditingTag.name);
+                                if (e.key === 'Escape') setInlineEditingTag(null);
+                              }}
+                              autoFocus
+                              className="px-2 py-1 text-xs rounded bg-white dark:bg-slate-800 border border-[#f04a2d]/40 text-slate-900 dark:text-white focus:outline-none w-32"
+                              aria-label={`Редактирование тега ${tag.name}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateTagInline(tag.id, inlineEditingTag.name)}
+                              className="p-1 rounded text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-950 focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:outline-none"
+                              title="Сохранить"
+                              aria-label={`Сохранить тег ${tag.name}`}
+                            >
+                              <CheckIcon size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlineEditingTag(null)}
+                              className="p-1 rounded text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
+                              title="Отмена"
+                              aria-label="Отменить редактирование тега"
+                            >
+                              <CloseIcon size={14} />
+                            </button>
+                          </div>
+                        );
+                      }
+
                       return (
                         <div
                           key={tag.id}
-                          className="inline-flex items-center gap-1.5 p-1 rounded-lg border border-[#f04a2d] bg-[#f04a2d]/5 dark:bg-[#f04a2d]/10"
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 text-xs font-medium hover:border-cyan-400 dark:hover:border-cyan-600 transition-colors duration-150 group"
                         >
-                          <input
-                            type="text"
-                            value={inlineEditingTag.name}
-                            onChange={(e) =>
-                              setInlineEditingTag({ ...inlineEditingTag, name: e.target.value })
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleUpdateTagInline(tag.id, inlineEditingTag.name);
-                              if (e.key === 'Escape') setInlineEditingTag(null);
-                            }}
-                            autoFocus
-                            className="px-2 py-1 text-xs rounded bg-white dark:bg-slate-800 border border-[#f04a2d]/40 text-slate-900 dark:text-white focus:outline-none w-32"
-                            aria-label={`Редактирование тега ${tag.name}`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateTagInline(tag.id, inlineEditingTag.name)}
-                            className="p-1 rounded text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-950 focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:outline-none"
-                            title="Сохранить"
-                            aria-label={`Сохранить тег ${tag.name}`}
-                          >
-                            <CheckIcon size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setInlineEditingTag(null)}
-                            className="p-1 rounded text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 focus-visible:ring-2 focus-visible:ring-slate-400/40 focus-visible:outline-none"
-                            title="Отмена"
-                            aria-label="Отменить редактирование тега"
-                          >
-                            <CloseIcon size={14} />
-                          </button>
+                          <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0" />
+                          <span>{tag.name}</span>
+
+                          <div className="flex items-center gap-1 ml-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                            <button
+                              type="button"
+                              onClick={() => setInlineEditingTag({ id: tag.id, name: tag.name })}
+                              className="text-slate-400 hover:text-[#f04a2d] dark:hover:text-[#ff785f] p-0.5 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
+                              title="Переименовать"
+                              aria-label={`Переименовать тег ${tag.name}`}
+                            >
+                              <EditIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTag(tag)}
+                              className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-0.5 rounded focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
+                              title="Удалить"
+                              aria-label={`Удалить тег ${tag.name}`}
+                            >
+                              <TrashIcon size={12} />
+                            </button>
+                          </div>
                         </div>
                       );
-                    }
-
-                    return (
-                      <div
-                        key={tag.id}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-slate-800 dark:text-slate-200 text-xs font-medium hover:border-cyan-400 dark:hover:border-cyan-600 transition-colors duration-150 group"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0" />
-                        <span>{tag.name}</span>
-
-                        <div className="flex items-center gap-1 ml-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-                          <button
-                            type="button"
-                            onClick={() => setInlineEditingTag({ id: tag.id, name: tag.name })}
-                            className="text-slate-400 hover:text-[#f04a2d] dark:hover:text-[#ff785f] p-0.5 rounded focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                            title="Переименовать"
-                            aria-label={`Переименовать тег ${tag.name}`}
-                          >
-                            <EditIcon size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTag(tag)}
-                            className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-0.5 rounded focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
-                            title="Удалить"
-                            aria-label={`Удалить тег ${tag.name}`}
-                          >
-                            <TrashIcon size={12} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          </section>
         )}
 
         {/* ================= TAB 4: СТАТУСЫ ЗАДАЧ ================= */}
         {activeTab === 'statuses' && (
-          <div className="space-y-6">
-            {/* Visual Workflow Journey Bar */}
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 p-5 shadow-sm">
-              <div className="mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <WorkflowIcon size={18} className="text-[#f04a2d] dark:text-[#ff785f]" />
-                  Жизненный цикл задачи
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Порядок переходов задачи от создания до закрытия
-                </p>
+          <section className={hrStyles.profileTabPane} aria-label="Статусы задач">
+            <div className={hrStyles.profileTabScroll}>
+              {/* Preserved Visual Workflow Journey Cards — flush edge-to-edge */}
+              <div className={adminStyles.pipelineSection}>
+                <div className={adminStyles.pipelineHead}>
+                  <h2 className={adminStyles.pipelineTitle}>
+                    <WorkflowIcon size={16} />
+                    <span>Жизненный цикл задачи</span>
+                  </h2>
+                  <p className={adminStyles.pipelineHint}>
+                    Порядок переходов задачи от создания до закрытия
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  {pipelineStatuses.map((step, idx) => {
+                    const style = getStatusStyle(step.code);
+
+                    return (
+                      <div
+                        key={step.id || step.code}
+                        className={`p-3.5 rounded-xl border relative ${style.bg} ${style.border} transition-colors duration-150`}
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                            {style.step ? `Этап ${style.step}` : `Шаг ${idx + 1}`}
+                          </span>
+                          <span className={`w-2 h-2 rounded-full ${style.dot}`} />
+                        </div>
+                        <div className="font-semibold text-xs text-slate-900 dark:text-white">
+                          {step.name}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">
+                          {style.desc}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Dynamic Pipeline Steps Flow */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2">
-                {pipelineStatuses.map((step, idx) => {
-                  const style = getStatusStyle(step.code);
-
-                  return (
-                    <div
-                      key={step.id || step.code}
-                      className={`p-3.5 rounded-xl border relative ${style.bg} ${style.border} transition-colors duration-150`}
-                    >
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                          {style.step ? `Этап ${style.step}` : `Шаг ${idx + 1}`}
-                        </span>
-                        <span className={`w-2 h-2 rounded-full ${style.dot}`} />
-                      </div>
-                      <div className="font-semibold text-xs text-slate-900 dark:text-white">
-                        {step.name}
-                      </div>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">
-                        {style.desc}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Statuses Table */}
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-md">
-                  <SearchIcon
-                    size={15}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
-                  <input
-                    type="text"
-                    id="status-search-input"
-                    placeholder="Поиск по статусам..."
-                    value={statusSearch}
-                    onChange={(e) => setStatusSearch(e.target.value)}
-                    className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#f04a2d]/20 transition-colors duration-150"
-                    aria-label="Поиск статусов задач"
-                  />
+              {/* Full-bleed Statuses Table */}
+              {filteredStatuses.length === 0 ? (
+                <div className={hrStyles.emptyState}>
+                  <p className={hrStyles.emptyText}>По заданному запросу статусы не найдены.</p>
                   {statusSearch && (
                     <button
                       type="button"
                       onClick={() => setStatusSearch('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                      aria-label="Очистить поиск статусов"
+                      className={hrStyles.secondaryBtn}
                     >
-                      <CloseIcon size={13} />
+                      Сбросить поиск
                     </button>
                   )}
                 </div>
+              ) : (
+                <div className={hrStyles.tableScroll}>
+                  <table className={`${hrStyles.dataTable} ${hrStyles.profileFullTable}`}>
+                    <thead>
+                      <tr>
+                        <th><span className={hrStyles.colHeaderPill}>Статус</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Код</span></th>
+                        <th><span className={hrStyles.colHeaderPill}>Описание</span></th>
+                        <th className={hrStyles.alignRight}><span className={hrStyles.colHeaderPill}>Действия</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredStatuses.map((st) => {
+                        const style = getStatusStyle(st.code);
 
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Всего статусов: <strong className="text-slate-800 dark:text-slate-200">{filteredStatuses.length}</strong>
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 font-medium">
-                      <th className="py-3 px-4 font-semibold">Статус</th>
-                      <th className="py-3 px-4 font-semibold">Код</th>
-                      <th className="py-3 px-4 font-semibold">Описание</th>
-                      <th className="py-3 px-4 font-semibold text-right">Действия</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                    {filteredStatuses.map((st) => {
-                      const style = getStatusStyle(st.code);
-
-                      return (
-                        <tr
-                          key={st.id}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors duration-150 group"
-                        >
-                          <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${style.bg} ${style.border} ${style.text}`}
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
-                              {st.name}
-                            </span>
-                          </td>
-
-                          <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-400">
-                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                              {st.code}
-                            </span>
-                          </td>
-
-                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400 max-w-md">
-                            {style.desc}
-                          </td>
-
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setModalState({ type: 'edit_status', data: st })}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#f04a2d] hover:bg-[#f04a2d]/10 dark:text-slate-400 dark:hover:text-[#ff785f] dark:hover:bg-[#f04a2d]/20 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#f04a2d]/40 focus-visible:outline-none"
-                                title="Редактировать статус"
-                                aria-label={`Редактировать статус ${st.name}`}
+                        return (
+                          <tr key={st.id}>
+                            <td>
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${style.bg} ${style.border} ${style.text}`}
                               >
-                                <EditIcon size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteTaskStatus(st)}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 dark:text-slate-400 dark:hover:text-rose-400 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-rose-500/40 focus-visible:outline-none"
-                                title="Удалить статус"
-                                aria-label={`Удалить статус ${st.name}`}
-                              >
-                                <TrashIcon size={15} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                                {st.name}
+                              </span>
+                            </td>
+
+                            <td>
+                              <span className={adminStyles.adminMonoPill}>{st.code}</span>
+                            </td>
+
+                            <td>{style.desc}</td>
+
+                            <td className={hrStyles.alignRight}>
+                              <div className={adminStyles.adminIconActionRow}>
+                                <button
+                                  type="button"
+                                  onClick={() => setModalState({ type: 'edit_status', data: st })}
+                                  className={hrStyles.iconBtn}
+                                  title="Редактировать статус"
+                                  aria-label={`Редактировать статус ${st.name}`}
+                                >
+                                  <EditIcon size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTaskStatus(st)}
+                                  className={hrStyles.dangerIconBtn}
+                                  title="Удалить статус"
+                                  aria-label={`Удалить статус ${st.name}`}
+                                >
+                                  <TrashIcon size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          </div>
+          </section>
         )}
       </div>
 

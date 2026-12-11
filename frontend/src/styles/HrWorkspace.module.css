@@ -80,7 +80,7 @@
 .page input,
 .page select,
 .page textarea {
-  font: inherit;
+  font-family: inherit;
 }
 
 .container {
@@ -1334,11 +1334,12 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 0 2px 11px;
   color: var(--muted);
-  font-size: 13.5px;
-  font-weight: 550;
+  font-size: 15px;
+  font-weight: 450;
+  line-height: 1.35;
   text-decoration: none;
   white-space: nowrap;
   transition: color 0.15s ease;
@@ -1350,7 +1351,7 @@
 
 .workspaceTabActive {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 550;
 }
 
 .workspaceTabActive::after {
@@ -1368,14 +1369,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 19px;
+  min-width: 21px;
+  height: 20px;
   padding: 0 6px;
   border-radius: 999px;
   background: var(--surface-3);
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 11.5px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1398,24 +1399,26 @@
 
 .workspaceSearchWrap {
   position: relative;
-  width: 230px;
+  width: 235px;
   min-width: 170px;
 }
 
 .workspaceSearchInput {
-  height: 31px;
-  padding: 0 10px 0 31px;
-  font-size: 12.5px;
+  height: 34px;
+  padding: 0 10px 0 32px;
+  font-size: 13.5px;
+  font-weight: 400;
   border-radius: 7px;
 }
 
 .workspaceFilterSelect {
   width: auto;
-  height: 31px;
-  min-width: 145px;
-  max-width: 210px;
+  height: 34px;
+  min-width: 150px;
+  max-width: 220px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: 13.5px;
+  font-weight: 450;
   border-radius: 7px;
   background: var(--surface);
 }
@@ -1424,14 +1427,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 31px;
-  padding: 0 10px;
+  height: 34px;
+  padding: 0 11px;
   border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-2);
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 13.5px;
+  font-weight: 450;
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
@@ -2737,7 +2740,7 @@
   }
 
   .employeesHideTablet {
-    display: none;
+    display: none !important;
   }
 }
 
@@ -2905,10 +2908,30 @@
   background: var(--dot-red);
 }
 
+/* Subtle orange bottom accent line under table/list headers across Admin & HR workspaces */
+.colHeaderPill {
+  display: inline;
+}
+
+.staffingRolesGridHeader,
+.competenciesGridHeader,
+.employeesListGridHeader,
+.profilePaneBar,
+.dataTable thead th {
+  border-bottom: 1.5px solid rgba(240, 74, 45, 0.55);
+}
+
+:global(.dark) .staffingRolesGridHeader,
+:global(.dark) .competenciesGridHeader,
+:global(.dark) .employeesListGridHeader,
+:global(.dark) .profilePaneBar,
+:global(.dark) .dataTable thead th {
+  border-bottom-color: rgba(240, 74, 45, 0.65);
+}
+
 /* Employee Profile Tab 2: White Criteria Header + Vertical Column Dividers */
 .compCriteriaTable thead th {
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
 }
 
 .compCriteriaTable thead th:not(:last-child),
@@ -2983,7 +3006,7 @@
 
   .listWideOnly,
   .employeesHideMobile {
-    display: none;
+    display: none !important;
   }
 
   .employeesListGridHeader,

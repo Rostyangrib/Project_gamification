@@ -1296,10 +1296,10 @@ export default function HrEmployeeProfilePage() {
                             >
                               <thead>
                                 <tr>
-                                  <th>Условие</th>
-                                  <th>Правило</th>
-                                  <th>Факт / источник</th>
-                                  {canEdit && <th>Управление</th>}
+                                  <th><span className={styles.colHeaderPill}>Условие</span></th>
+                                  <th><span className={styles.colHeaderPill}>Правило</span></th>
+                                  <th><span className={styles.colHeaderPill}>Факт / источник</span></th>
+                                  {canEdit && <th><span className={styles.colHeaderPill}>Управление</span></th>}
                                 </tr>
                               </thead>
                               <tbody>
@@ -1516,11 +1516,11 @@ export default function HrEmployeeProfilePage() {
                   <table className={`${styles.dataTable} ${styles.profileFullTable}`}>
                     <thead>
                       <tr>
-                        <th>Документ и файл</th>
-                        <th>Тип и номер</th>
-                        <th>Срок действия</th>
-                        <th>Статус</th>
-                        <th className={styles.alignRight}>Действия</th>
+                        <th><span className={styles.colHeaderPill}>Документ и файл</span></th>
+                        <th><span className={styles.colHeaderPill}>Тип и номер</span></th>
+                        <th><span className={styles.colHeaderPill}>Срок действия</span></th>
+                        <th><span className={styles.colHeaderPill}>Статус</span></th>
+                        <th className={styles.alignRight}><span className={styles.colHeaderPill}>Действия</span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1680,11 +1680,11 @@ export default function HrEmployeeProfilePage() {
                   <table className={`${styles.dataTable} ${styles.profileFullTable}`}>
                     <thead>
                       <tr>
-                        <th>Курс</th>
-                        <th>Статус</th>
-                        <th>Прогресс</th>
-                        <th>Завершён</th>
-                        <th className={styles.alignRight}>Оценка</th>
+                        <th><span className={styles.colHeaderPill}>Курс</span></th>
+                        <th><span className={styles.colHeaderPill}>Статус</span></th>
+                        <th><span className={styles.colHeaderPill}>Прогресс</span></th>
+                        <th><span className={styles.colHeaderPill}>Завершён</span></th>
+                        <th className={styles.alignRight}><span className={styles.colHeaderPill}>Оценка</span></th>
                       </tr>
                     </thead>
                     <tbody>
