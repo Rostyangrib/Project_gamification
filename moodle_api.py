@@ -316,14 +316,22 @@ def list_moodle_courses_for_editing_teacher(moodle_user_id: int) -> list[dict[st
     return filtered
 
 
-def enrol_user_in_moodle_course(*, moodle_user_id: int, course_id: int) -> None:
+def enrol_user_in_moodle_course(
+    *,
+    moodle_user_id: int,
+    course_id: int,
+    timeend: int | None = None,
+) -> None:
     """POST enrol_manual_enrol_users (roleid=5 — студент)."""
+    params = {
+        "enrolments[0][roleid]": "5",
+        "enrolments[0][userid]": str(moodle_user_id),
+        "enrolments[0][courseid]": str(course_id),
+    }
+    if timeend is not None:
+        params["enrolments[0][timeend]"] = str(int(timeend))
     _moodle_call(
         "enrol_manual_enrol_users",
-        {
-            "enrolments[0][roleid]": "5",
-            "enrolments[0][userid]": str(moodle_user_id),
-            "enrolments[0][courseid]": str(course_id),
-        },
+        params,
         allow_empty=True,
     )

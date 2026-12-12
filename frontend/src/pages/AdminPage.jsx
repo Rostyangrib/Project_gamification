@@ -858,7 +858,6 @@ const AdminPage = () => {
                           <td>
                             {dept.manager_name ? (
                               <span className={adminStyles.adminManagerInline}>
-                                <span className={`${hrStyles.staffingDot} ${hrStyles.dotGreen}`} aria-hidden="true" />
                                 <span>{dept.manager_name}</span>
                               </span>
                             ) : (

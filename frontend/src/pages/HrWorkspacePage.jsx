@@ -7,12 +7,14 @@ import { BriefcaseIcon } from '../components/DashboardIcons.jsx';
 import StaffingRolesSection from '../components/hr/StaffingRolesSection.jsx';
 import CompetenciesSection from '../components/hr/CompetenciesSection.jsx';
 import EmployeesDirectorySection from '../components/hr/EmployeesDirectorySection.jsx';
+import RoadmapsSection from '../components/hr/RoadmapsSection.jsx';
 import styles from '../styles/HrWorkspace.module.css';
 
 const TAB_CONFIG = [
   { key: 'staffing', to: '/hr/staffing', label: 'Штатное расписание', title: 'Штатное расписание' },
   { key: 'competencies', to: '/hr/competencies', label: 'Компетенции', title: 'Карточки компетенций' },
   { key: 'employees', to: '/hr/employees', label: 'Сотрудники', title: 'Профили сотрудников' },
+  { key: 'roadmaps', to: '/hr/roadmaps', label: 'Карты развития', title: 'Карты развития' },
 ];
 
 const DIRECTORY_ROLES = new Set(['user', 'manager']);
@@ -29,6 +31,7 @@ export default function HrWorkspacePage({ tab = 'staffing' }) {
     staffing: null,
     competencies: null,
     employees: null,
+    roadmaps: null,
   });
   const [actionsSlot, setActionsSlot] = useState(null);
   const [tabControlsSlot, setTabControlsSlot] = useState(null);
@@ -43,11 +46,12 @@ export default function HrWorkspacePage({ tab = 'staffing' }) {
     let active = true;
     const loadSharedMeta = async () => {
       try {
-        const [depts, roles, comps, emps] = await Promise.all([
+        const [depts, roles, comps, emps, roadmaps] = await Promise.all([
           api.get('/departments').catch(() => []),
           api.get('/hr/staffing-roles').catch(() => null),
           api.get('/hr/competencies').catch(() => null),
           api.get('/hr/employees').catch(() => null),
+          api.get('/hr/roadmaps').catch(() => null),
         ]);
         if (!active) return;
         if (Array.isArray(depts)) setDepartments(depts);
@@ -59,6 +63,7 @@ export default function HrWorkspacePage({ tab = 'staffing' }) {
           employees: Array.isArray(emps)
             ? emps.filter((emp) => DIRECTORY_ROLES.has(emp.role)).length
             : prev.employees,
+          roadmaps: Array.isArray(roadmaps) ? roadmaps.length : prev.roadmaps,
         }));
       } catch {
         // Ошибки разделов обрабатываются в самих секциях
@@ -84,6 +89,10 @@ export default function HrWorkspacePage({ tab = 'staffing' }) {
   );
   const handleEmployeesCountChange = useCallback(
     (count) => handleCountChange('employees', count),
+    [handleCountChange],
+  );
+  const handleRoadmapsCountChange = useCallback(
+    (count) => handleCountChange('roadmaps', count),
     [handleCountChange],
   );
 
@@ -122,6 +131,14 @@ export default function HrWorkspacePage({ tab = 'staffing' }) {
                 </Link>
               );
             })}
+            {staffingRoles.length > 0 && (
+              <Link
+                to={`/hr/staffing/${staffingRoles[0].id}/compare`}
+                className={styles.workspaceTab}
+              >
+                <span>Сравнение кандидатов</span>
+              </Link>
+            )}
           </nav>
 
           <div ref={setTabControlsSlot} className={styles.workspaceInlineFilters} />
@@ -157,6 +174,18 @@ export default function HrWorkspacePage({ tab = 'staffing' }) {
             departments={departments}
             tabControlsSlot={tabControlsSlot}
             onCountChange={handleEmployeesCountChange}
+          />
+        )}
+
+        {activeConfig.key === 'roadmaps' && (
+          <RoadmapsSection
+            canEdit={canEdit}
+            departments={departments}
+            staffingRoles={staffingRoles}
+            employees={employees}
+            actionsSlot={actionsSlot}
+            tabControlsSlot={tabControlsSlot}
+            onCountChange={handleRoadmapsCountChange}
           />
         )}
       </div>

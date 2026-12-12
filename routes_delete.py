@@ -8,6 +8,8 @@ from database import (
     AuditLog,
     Competition,
     Department,
+    DevelopmentPlan,
+    DevelopmentPlanItem,
     EmployeeCriterionRecord,
     EmployeeDocument,
     HrSignal,
@@ -34,6 +36,9 @@ router = APIRouter(prefix="", tags=["DELETE"])
 
 
 def _delete_task_cascade(db: Session, task: Task) -> None:
+    db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.linked_task_id == task.id).update(
+        {DevelopmentPlanItem.linked_task_id: None}, synchronize_session=False
+    )
     db.query(TaskTag).filter(TaskTag.task_id == task.id).delete(synchronize_session=False)
     db.query(TaskStatusHistory).filter(TaskStatusHistory.task_id == task.id).delete(synchronize_session=False)
     db.query(TaskReview).filter(TaskReview.task_id == task.id).delete(synchronize_session=False)
@@ -43,10 +48,34 @@ def _delete_task_cascade(db: Session, task: Task) -> None:
 def _delete_user_cascade(db: Session, user: User) -> None:
     task_ids = [tid for (tid,) in db.query(Task.id).filter(Task.user_id == user.id).all()]
     if task_ids:
+        db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.linked_task_id.in_(task_ids)).update(
+            {DevelopmentPlanItem.linked_task_id: None}, synchronize_session=False
+        )
         db.query(TaskTag).filter(TaskTag.task_id.in_(task_ids)).delete(synchronize_session=False)
         db.query(TaskStatusHistory).filter(TaskStatusHistory.task_id.in_(task_ids)).delete(synchronize_session=False)
         db.query(TaskReview).filter(TaskReview.task_id.in_(task_ids)).delete(synchronize_session=False)
         db.query(Task).filter(Task.id.in_(task_ids)).delete(synchronize_session=False)
+
+    plan_ids = [pid for (pid,) in db.query(DevelopmentPlan.id).filter(DevelopmentPlan.user_id == user.id).all()]
+    if plan_ids:
+        db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.plan_id.in_(plan_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(DevelopmentPlan).filter(DevelopmentPlan.id.in_(plan_ids)).delete(
+            synchronize_session=False
+        )
+    db.query(DevelopmentPlan).filter(DevelopmentPlan.created_by_id == user.id).update(
+        {DevelopmentPlan.created_by_id: None}, synchronize_session=False
+    )
+    db.query(DevelopmentPlan).filter(DevelopmentPlan.activated_by_id == user.id).update(
+        {DevelopmentPlan.activated_by_id: None}, synchronize_session=False
+    )
+    db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.mentor_id == user.id).update(
+        {DevelopmentPlanItem.mentor_id: None}, synchronize_session=False
+    )
+    db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.confirmed_by_id == user.id).update(
+        {DevelopmentPlanItem.confirmed_by_id: None}, synchronize_session=False
+    )
 
     db.query(TaskStatusHistory).filter(TaskStatusHistory.changed_by_id == user.id).update(
         {TaskStatusHistory.changed_by_id: None}, synchronize_session=False

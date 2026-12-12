@@ -240,22 +240,51 @@ export default function EmployeesDirectorySection({
                     <span className={styles.employeesHideTablet}>
                       {emp.documents_total === 0 ? (
                         <span className={styles.staffingRowMeta}>—</span>
-                      ) : (
-                        <span className={styles.employeesDocsInline}>
-                          <span className={styles.tabular}>{emp.documents_verified} пров.</span>
-                          {emp.documents_pending > 0 && (
-                            <span className={`${styles.badge} ${styles.badgeAmber}`}>
-                              {emp.documents_pending} на пров.
-                            </span>
-                          )}
-                          {emp.documents_expired > 0 && (
-                            <span className={`${styles.badge} ${styles.badgeRed}`}>
-                              {emp.documents_expired}{' '}
-                              {pluralizeRu(emp.documents_expired, 'просрочен', 'просрочено', 'просрочено')}
-                            </span>
-                          )}
-                        </span>
-                      )}
+                      ) : (() => {
+                        const verified = emp.documents_verified ?? 0;
+                        const pending = emp.documents_pending ?? 0;
+                        const expired = emp.documents_expired ?? 0;
+                        const rejected = Math.max(0, (emp.documents_total ?? 0) - verified - pending - expired);
+                        const issuesTotal = pending + expired + rejected;
+                        const issueLines = [
+                          expired > 0
+                            ? `${expired} ${pluralizeRu(expired, 'просрочен', 'просрочено', 'просрочено')}`
+                            : null,
+                          pending > 0 ? `${pending} на проверке` : null,
+                          rejected > 0
+                            ? `${rejected} ${pluralizeRu(rejected, 'отклонён', 'отклонено', 'отклонено')}`
+                            : null,
+                        ].filter(Boolean);
+
+                        return (
+                          <span
+                            className={`${styles.docsCompactWrap} ${styles.tabular}`}
+                            aria-label={
+                              issueLines.length
+                                ? `Подтверждено: ${verified}; проблемы: ${issueLines.join(', ')}`
+                                : `Подтверждено документов: ${verified}`
+                            }
+                          >
+                            <span className={styles.docsVerifiedNum}>{verified}</span>
+                            {issuesTotal > 0 && (
+                              <>
+                                <span
+                                  className={`${styles.docsIssuesNum} ${
+                                    expired > 0 || rejected > 0 ? styles.docsIssuesRed : styles.docsIssuesAmber
+                                  }`}
+                                >
+                                  ({issuesTotal})
+                                </span>
+                                <span className={styles.docsHoverTooltip} role="tooltip">
+                                  {issueLines.map((line) => (
+                                    <span key={line}>{line}</span>
+                                  ))}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </span>
 
                     <span className={styles.employeesCompCell}>

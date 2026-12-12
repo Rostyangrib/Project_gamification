@@ -565,6 +565,91 @@ class EmployeeCriterionRecord(Base):
     document = relationship("EmployeeDocument")
 
 
+class DevelopmentPlan(Base):
+    """Индивидуальная карта развития / траектория адаптации сотрудника."""
+
+    __tablename__ = "development_plans"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    target_role_id = Column(Integer, ForeignKey("staffing_roles.id", ondelete="SET NULL"), nullable=True, index=True)
+    target_role_title = Column(String(160), nullable=False, default="", server_default="")
+    title = Column(String(255), nullable=False)
+    status = Column(String(24), nullable=False, default="draft", server_default="draft", index=True)
+    start_date = Column(Date, nullable=False)
+    target_date = Column(Date, nullable=True)
+    initial_readiness_percent = Column(Integer, nullable=True)
+    include_optional_competencies = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    created_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    activated_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    activated_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    notes = Column(Text, nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    user = relationship("User", foreign_keys=[user_id])
+    target_role = relationship("StaffingRole")
+    created_by = relationship("User", foreign_keys=[created_by_id])
+    activated_by = relationship("User", foreign_keys=[activated_by_id])
+    items = relationship(
+        "DevelopmentPlanItem",
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        order_by="DevelopmentPlanItem.order_index, DevelopmentPlanItem.id",
+    )
+
+
+class DevelopmentPlanItem(Base):
+    """Шаг карты развития (документ, курс Moodle, проектная задача, стажировка)."""
+
+    __tablename__ = "development_plan_items"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    plan_id = Column(Integer, ForeignKey("development_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    phase = Column(String(24), nullable=False, default="theory", server_default="theory")
+    order_index = Column(Integer, nullable=False, default=0, server_default="0")
+    competency_id = Column(Integer, ForeignKey("competencies.id", ondelete="SET NULL"), nullable=True)
+    competency_name = Column(String(200), nullable=False, default="", server_default="")
+    criterion_id = Column(Integer, ForeignKey("competency_criteria.id", ondelete="SET NULL"), nullable=True, index=True)
+    extra_criterion_ids = Column(JSON, nullable=False, default=list)
+    item_type = Column(String(32), nullable=False)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False, default="", server_default="")
+    is_mandatory = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    is_optional_competency = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    points = Column(Integer, nullable=False, default=0, server_default="0")
+    status = Column(String(24), nullable=False, default="pending", server_default="pending")
+    planned_start_at = Column(Date, nullable=False)
+    due_date = Column(Date, nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    moodle_course_id = Column(Integer, ForeignKey("moodle_courses_cache.id", ondelete="SET NULL"), nullable=True)
+    moodle_course_name = Column(String(500), nullable=True)
+    linked_task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    mentor_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    confirmed_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    notes = Column(Text, nullable=False, default="", server_default="")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    plan = relationship("DevelopmentPlan", back_populates="items")
+    competency = relationship("Competency")
+    criterion = relationship("CompetencyCriterion")
+    linked_task = relationship("Task", foreign_keys=[linked_task_id])
+    mentor = relationship("User", foreign_keys=[mentor_id])
+    confirmed_by = relationship("User", foreign_keys=[confirmed_by_id])
+
+
 SEED_USERS = [
     dict(first_name="Admin", last_name="Admin", username="admin", email="admin@admin.com", role="admin", department="IT", clearance_level=5, location="office"),
     dict(first_name="u1_name", last_name="u1_lastname", username="u1", email="u1@user.com", role="user", department="IT", clearance_level=3, location="office"),
@@ -680,6 +765,17 @@ def _migrate_hr_competencies(db: Session) -> None:
         "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_mime VARCHAR(120)",
         "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_size INTEGER",
         "CREATE INDEX IF NOT EXISTS ix_users_staffing_role_id ON users(staffing_role_id)",
+    ]
+    for statement in statements:
+        db.execute(text(statement))
+    db.commit()
+
+
+def _migrate_development_plans(db: Session) -> None:
+    """Идемпотентная миграция индексов Модуля 3 (карты развития)."""
+    statements = [
+        "CREATE INDEX IF NOT EXISTS ix_dev_plans_user_status ON development_plans(user_id, status)",
+        "CREATE INDEX IF NOT EXISTS ix_dev_plan_items_plan_phase ON development_plan_items(plan_id, phase)",
     ]
     for statement in statements:
         db.execute(text(statement))
@@ -1042,10 +1138,11 @@ def init_db() -> None:
         _migrate_hr_analytics(db)
         _migrate_organization(db)
         _migrate_hr_competencies(db)
+        _migrate_development_plans(db)
         _configure_overdue_job(db)
 
         if os.getenv("RESET_DB_ON_START", "false").lower() == "true":
-            db.execute(text("TRUNCATE TABLE employee_criterion_records, employee_documents, staffing_role_competencies, competency_criteria, competencies, staffing_roles, moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, departments, company_settings, users RESTART IDENTITY CASCADE"))
+            db.execute(text("TRUNCATE TABLE development_plan_items, development_plans, employee_criterion_records, employee_documents, staffing_role_competencies, competency_criteria, competencies, staffing_roles, moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, departments, company_settings, users RESTART IDENTITY CASCADE"))
             db.commit()
 
         _seed(db)

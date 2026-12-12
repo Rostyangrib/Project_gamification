@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { useApi } from '../../api/client.js';
 import {
   CloseIcon,
+  CompareIcon,
   EditIcon,
   PlusIcon,
   SearchIcon,
@@ -595,6 +596,7 @@ export default function StaffingRolesSection({
             <span>Зарплатная вилка</span>
             <span className={styles.listWideOnly}>Компетенции</span>
             <span className={`${styles.tabular} ${styles.alignRight}`}>Штат</span>
+            <span aria-hidden="true" />
           </div>
 
           <div className={styles.staffingListScroll}>
@@ -630,29 +632,28 @@ export default function StaffingRolesSection({
             ) : (
               filteredRoles.map((role) => {
                 const isSelected = selectedRole?.id === role.id;
-                const severity = getRoleSeverity(role);
-                const dotClass =
-                  severity === 'green'
-                    ? styles.dotGreen
-                    : severity === 'red'
-                      ? styles.dotRed
-                      : styles.dotAmber;
                 const salaryText = formatSalaryRange(role.salary_min, role.salary_max);
                 const deptText = role.department_name || '—';
                 const comps = role.competencies || [];
                 const visibleComps = comps.slice(0, 2);
                 const hiddenComps = comps.length - visibleComps.length;
+                const toggleRole = () => setSelectedRoleId((prev) => (prev === role.id ? null : role.id));
 
                 return (
-                  <button
+                  <div
                     key={role.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     className={`${styles.staffingRolesGridRow} ${isSelected ? styles.staffingRowSelected : ''}`}
-                    onClick={() => setSelectedRoleId((prev) => (prev === role.id ? null : role.id))}
+                    onClick={toggleRole}
+                    onKeyDown={(e) => {
+                      if (e.target.closest('a, button') || !['Enter', ' '].includes(e.key)) return;
+                      e.preventDefault();
+                      toggleRole();
+                    }}
                     aria-pressed={isSelected}
                   >
                     <span className={styles.staffingRowMain}>
-                      <span className={`${styles.staffingDot} ${dotClass}`} aria-hidden="true" />
                       <span className={styles.staffingRowTitle}>{role.title}</span>
                     </span>
 
@@ -680,7 +681,16 @@ export default function StaffingRolesSection({
                     <span className={`${styles.staffingRatio} ${styles.alignRight}`}>
                       {role.filled_count}/{role.headcount}
                     </span>
-                  </button>
+                    <Link
+                      to={`/hr/staffing/${role.id}/compare`}
+                      className={styles.rowCompareIconBtn}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Сравнить кандидатов: ${role.title}`}
+                      title="Подробное сравнение кандидатов"
+                    >
+                      <CompareIcon size={15} />
+                    </Link>
+                  </div>
                 );
               })
             )}
@@ -694,6 +704,14 @@ export default function StaffingRolesSection({
               <div className={styles.inspectorTitleRow}>
                 <h2 className={styles.inspectorTitle}>{selectedRole.title}</h2>
                 <div className={styles.inspectorActions}>
+                  <Link
+                    to={`/hr/staffing/${selectedRole.id}/compare`}
+                    className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+                    title="Открыть подробное сравнение сотрудников и кандидатов"
+                  >
+                    <CompareIcon size={14} />
+                    <span>Сравнить кандидатов</span>
+                  </Link>
                   {canEdit && (
                     <>
                       <button
@@ -795,13 +813,15 @@ export default function StaffingRolesSection({
                               )}
                             </td>
                             <td className={styles.alignRight}>
-                              <span
-                                className={`${styles.badge} ${
-                                  comp.is_required ? styles.badgeAccent : styles.badgeNeutral
-                                }`}
-                              >
-                                {comp.is_required ? 'Обязательная' : 'Желательная'}
-                              </span>
+                              {comp.is_required ? (
+                                <span
+                                  className={styles.requiredAsterisk}
+                                  title="Обязательная компетенция"
+                                  aria-label="Обязательная компетенция"
+                                >
+                                  *
+                                </span>
+                              ) : null}
                             </td>
                           </tr>
                         ))}

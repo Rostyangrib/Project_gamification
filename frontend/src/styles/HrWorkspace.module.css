@@ -1,5 +1,6 @@
 .page {
   --accent: #f04a2d;
+  --accent-border: rgba(240, 74, 45, 0.4);
   --accent-hover: #dc3e23;
   --accent-active: #c9351b;
   --accent-soft: rgba(240, 74, 45, 0.09);
@@ -13,8 +14,8 @@
   --muted: #7b879e;
   --green: #188866;
   --green-soft: #e8f6f1;
-  --amber: #a5680d;
-  --amber-soft: #fff7e7;
+  --amber: #a88200;
+  --amber-soft: #fef9c3;
   --red: #c64843;
   --red-soft: #fff0ee;
   --border-subtle: #edf1f6;
@@ -22,8 +23,11 @@
   --row-selected: #fff6f4;
   --inspector-bg: #fbfcfd;
   --dot-green: #24a17a;
-  --dot-amber: #e89b25;
+  --dot-amber: #eab308;
   --dot-red: #e24c44;
+  --chart-done: #24a17a;
+  --chart-progress: #eb9d2e;
+  --chart-fail: #e24c44;
 
   min-height: 100vh;
   width: 100%;
@@ -58,16 +62,19 @@
   --muted: #8996aa;
   --green: #36c696;
   --green-soft: rgba(39, 174, 129, 0.13);
-  --amber: #f5b947;
-  --amber-soft: rgba(245, 185, 71, 0.12);
+  --amber: #facc15;
+  --amber-soft: rgba(250, 204, 21, 0.14);
   --red: #ff7770;
   --red-soft: rgba(229, 78, 70, 0.14);
   --row-hover: rgba(255, 255, 255, 0.03);
   --row-selected: rgba(240, 74, 45, 0.11);
   --inspector-bg: #0e141f;
   --dot-green: #36c696;
-  --dot-amber: #f5b947;
+  --dot-amber: #facc15;
   --dot-red: #ff7770;
+  --chart-done: #36c696;
+  --chart-progress: #f2b441;
+  --chart-fail: #ef5b53;
 }
 
 .page *,
@@ -1263,6 +1270,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  min-height: 38px;
   flex-wrap: wrap;
 }
 
@@ -1319,6 +1327,7 @@
   justify-content: space-between;
   gap: 16px;
   margin-top: 12px;
+  min-height: 42px;
   flex-wrap: wrap;
 }
 
@@ -1421,6 +1430,36 @@
   font-weight: 450;
   border-radius: 7px;
   background: var(--surface);
+}
+
+.roadmapsFilterSearch {
+  width: 185px;
+  min-width: 150px;
+}
+
+.roadmapsFilterSelect {
+  min-width: 122px;
+  max-width: 152px;
+}
+
+.requiredAsterisk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.criterionPointsPlain {
+  display: inline-block;
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .workspaceFilterToggle {
@@ -1709,7 +1748,8 @@
   transition: transform 0.14s ease, color 0.14s ease;
 }
 
-.employeesListRow:hover .employeesRowChevron {
+.employeesListRow:hover .employeesRowChevron,
+.competenciesGridRow:hover .employeesRowChevron {
   color: var(--accent);
   transform: translateX(2px);
 }
@@ -2304,6 +2344,7 @@
 }
 
 .inspectorTitleRow {
+  flex-wrap: wrap;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -2311,6 +2352,7 @@
 }
 
 .inspectorTitle {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 18px;
   font-weight: 700;
@@ -2320,6 +2362,8 @@
 }
 
 .inspectorActions {
+  flex-wrap: wrap;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2749,7 +2793,7 @@
 .staffingRolesGridRow {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(210px, 1.7fr) minmax(120px, 0.95fr) minmax(165px, 1.15fr) minmax(190px, 1.4fr) 72px;
+  grid-template-columns: minmax(210px, 1.7fr) minmax(120px, 0.95fr) minmax(165px, 1.15fr) minmax(190px, 1.4fr) 72px 36px;
   align-items: center;
   gap: 14px;
 }
@@ -2791,7 +2835,7 @@
 
 .staffingSplitOpen .staffingRolesGridHeader,
 .staffingSplitOpen .staffingRolesGridRow {
-  grid-template-columns: minmax(150px, 1.55fr) minmax(90px, 0.85fr) minmax(135px, 1.15fr) 64px;
+  grid-template-columns: minmax(150px, 1.55fr) minmax(90px, 0.85fr) minmax(135px, 1.15fr) 64px 36px;
   padding-right: 22px;
 }
 
@@ -2799,14 +2843,14 @@
 .competenciesGridRow {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(115px, 0.95fr) 74px 82px 72px 96px minmax(160px, 1.15fr);
+  grid-template-columns: minmax(220px, 2fr) minmax(115px, 0.95fr) 74px 82px 72px 96px 24px;
   align-items: center;
   gap: 12px;
 }
 
 .staffingSplitOpen .competenciesGridHeader,
 .staffingSplitOpen .competenciesGridRow {
-  grid-template-columns: minmax(150px, 1.8fr) minmax(90px, 0.9fr) 58px 68px 54px 78px;
+  grid-template-columns: minmax(150px, 1.8fr) minmax(90px, 0.9fr) 58px 68px 54px 78px 24px;
   padding-right: 22px;
 }
 
@@ -2984,16 +3028,6 @@
     padding-right: 16px;
   }
 
-  .staffingRolesGridHeader,
-  .staffingRolesGridRow {
-    grid-template-columns: minmax(0, 1.4fr) minmax(80px, 0.9fr) 58px;
-  }
-
-  .staffingRolesGridHeader > span:nth-child(3),
-  .staffingRolesGridRow > span:nth-child(3) {
-    display: none;
-  }
-
   .competenciesGridHeader,
   .competenciesGridRow {
     grid-template-columns: minmax(0, 1.5fr) minmax(85px, 0.9fr);
@@ -3092,4 +3126,2624 @@
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+.rowCompareIconBtn {
+  display: grid;
+  place-items: center;
+  justify-self: end;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  transition: color .15s, background-color .15s, border-color .15s, transform .15s;
+}
+
+.rowCompareIconBtn:hover,
+.rowCompareIconBtn:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.rowCompareIconBtn:active { transform: scale(.95); }
+.staffingRolesGridRow .listWideOnly { overflow: hidden; }
+.staffingListPane { container-type: inline-size; min-width: 0; }
+
+@container (max-width: 930px) {
+  .staffingRolesGridHeader, .staffingRolesGridRow {
+    grid-template-columns: minmax(150px, 1.55fr) minmax(90px, .85fr) minmax(135px, 1.15fr) 64px 36px;
+  }
+  .staffingRolesGridHeader .listWideOnly, .staffingRolesGridRow .listWideOnly { display: none; }
+}
+
+@container (max-width: 600px) {
+  .staffingRolesGridHeader, .staffingRolesGridRow,
+  .staffingSplitOpen .staffingRolesGridHeader, .staffingSplitOpen .staffingRolesGridRow {
+    grid-template-columns: minmax(0, 1.4fr) minmax(80px, 0.9fr) 58px 36px;
+    gap: 6px;
+    padding-inline: 16px;
+  }
+  .staffingRolesGridHeader > span:nth-child(3), .staffingRolesGridRow > span:nth-child(3) { display: none; }
+}
+
+/* Сравнение по штатной должности */
+.comparePage { font-variant-numeric: tabular-nums; }
+.comparePage .workspaceTopRow { gap: 8px; }
+.comparePage .backLink { margin: 0; white-space: nowrap; }
+.compareTitle { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.compareTitle h1, .comparePage .workspaceMeta { overflow-wrap: anywhere; }
+.roleSwitcher { position: relative; flex-shrink: 0; }
+.roleSwitcher select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.roleSwitcher:focus-within { outline: 2px solid var(--accent); }
+:global(.dark) .comparePage select { color-scheme: dark; }
+.compareTools { gap: 10px 16px; }
+.compareTools .workspaceTabs { gap: 16px; }
+.compareTools .workspaceTab { font-size: 14px; gap: 6px; }
+.compareTools .workspaceTab:disabled { cursor: default; opacity: .7; }
+.compareTools .workspaceTabs .backLink { padding-bottom: 11px; }
+.compareTools .workspaceSearchWrap { width: 194px; }
+.compareTools .workspaceFilterSelect { min-width: 116px; max-width: 160px; }
+.compareTools .workspaceInlineFilters { margin-left: auto; }
+.compareTools .workspaceTabCount.badgeAccent { color: var(--accent); background: var(--accent-soft); }
+
+.compareStats, .compareNotice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 0;
+  padding: 13px 28px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.compareStats span { display: flex; align-items: baseline; gap: 7px; }
+.compareStats span + span { margin-left: 18px; padding-left: 18px; border-left: 1px solid var(--border); }
+.compareStats b { color: var(--text); font-size: 15px; font-weight: 650; }
+.compareNotice { gap: 10px; background: var(--surface-2); }
+.compareNotice a, .stickyEmployee a:hover { color: var(--accent); }
+.compareMatrixWrap {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  background: var(--surface);
+  scroll-padding-left: 240px;
+}
+.compareMatrix { border-collapse: separate; border-spacing: 0; }
+.compareMatrix thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 11px 10px;
+}
+.compareMatrix td {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 10px;
+}
+.compareMatrix tr > :first-child { width: 40px; padding-left: 18px; text-align: center; }
+.compareMatrix tr > :last-child { width: 130px; padding-right: 22px; }
+.compareMatrix .formalColumn { min-width: 108px; text-align: center; }
+.compareMatrix input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+  cursor: pointer;
+  accent-color: var(--accent);
+  outline-color: var(--accent);
+}
+.compareMatrix .stickyEmployee {
+  position: sticky;
+  left: 0;
+  min-width: 230px;
+  width: 24%;
+  max-width: 340px;
+  overflow-wrap: anywhere;
+  border-right: 1px solid var(--border-subtle);
+}
+.compareMatrix td.stickyEmployee { z-index: 1; background: var(--surface); }
+.compareMatrix thead .stickyEmployee { z-index: 3; }
+.compareMatrix tr:hover .stickyEmployee { background: var(--surface-2); }
+.compareMatrix tr[aria-selected="true"], .compareMatrix tr[aria-selected="true"] .stickyEmployee {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.stickyEmployee .badge { margin-right: 6px; font-size: 11px; height: 20px; }
+.compareRowClickable { cursor: pointer; }
+.avatarLink {
+  text-decoration: none;
+  display: inline-flex;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.avatarLink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.readiness { min-width: 145px; max-width: 190px; }
+.readinessTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.readiness strong { font-size: 15px; color: var(--text); font-weight: 650; }
+.readinessGaps {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.readiness .compThinBar { height: 4px; margin: 5px 0 0; }
+.unassignBtn:hover:not(:disabled) {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+  background: var(--red-soft);
+}
+.formalResult { height: auto; min-height: 23px; white-space: normal; max-width: 175px; padding-block: 4px; }
+.compareMatrix thead .comparisonColumn {
+  min-width: 108px;
+  max-width: 170px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+  font-weight: 550;
+}
+.comparisonColumn .cellSecondary { font-size: 11px; font-weight: 450; }
+.requiredStar {
+  color: var(--accent);
+  margin-left: 3px;
+  font-weight: 700;
+}
+.compareActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.compareOrbTd {
+  --pie-track: #eef1f5;
+  --pie-fill: #8ec9ad;
+  --pie-divider: var(--surface);
+  text-align: center;
+  vertical-align: middle;
+}
+:global(.dark) .compareOrbTd {
+  --pie-track: rgba(255, 255, 255, 0.08);
+  --pie-fill: rgba(54, 198, 150, 0.52);
+  --pie-divider: var(--surface);
+}
+.compareMatrix tbody tr:hover .compareOrbTd {
+  --pie-divider: var(--surface-2);
+}
+.statusOrb,
+.statusOrbBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.statusOrbBtn {
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.23, 1, 0.32, 1), background-color 0.14s ease;
+}
+.statusOrbBtn:hover {
+  transform: scale(1.08);
+  background: var(--surface-3);
+}
+.statusOrbBtn:active {
+  transform: scale(0.95);
+}
+.statusOrbBtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Детализация сотрудника по должности (Linear + GitHub Timeline Checks) */
+.detailCompactHeader {
+  padding-bottom: 16px;
+}
+
+.candidateScrollArea {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.candidateSingleMain {
+  width: 100%;
+  max-width: 1020px;
+  padding: 28px 34px 48px;
+  background: transparent;
+}
+
+.candidateRoleHero {
+  margin-bottom: 28px;
+}
+
+.candidateRoleCrumb {
+  display: inline-block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.candidateRoleTitle {
+  margin: 0;
+  font-size: clamp(22px, 2.2vw, 28px);
+  line-height: 1.2;
+  letter-spacing: -0.028em;
+  font-weight: 680;
+  color: var(--text);
+}
+
+.candidateRoleDesc {
+  margin: 10px 0 0;
+  max-width: 72ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.candidateTimeline {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.timelineBlock {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.timelineBlock:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 25px;
+  top: 56px;
+  bottom: -24px;
+  width: 2px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.timelineNode {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+  position: relative;
+  z-index: 1;
+}
+
+.timelineDonutWrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(11, 16, 24, 0.06);
+}
+
+.timelineDonutWrap svg {
+  display: block;
+}
+
+.timelineDonutLabel {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.checksBox {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(11, 16, 24, 0.03);
+}
+
+.checksBox::before,
+.checksBox::after {
+  content: '';
+  position: absolute;
+  top: 22px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  pointer-events: none;
+}
+
+.checksBox::before {
+  left: -9px;
+  border-width: 8px 9px 8px 0;
+  border-color: transparent var(--border) transparent transparent;
+}
+
+.checksBox::after {
+  left: -8px;
+  border-width: 8px 9px 8px 0;
+  border-color: transparent var(--surface-2) transparent transparent;
+}
+
+.checksBoxHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 15px 18px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  border-radius: 9px 9px 0 0;
+  flex-wrap: wrap;
+}
+
+.checksHeading {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.checksHeadingGreen { color: var(--green); }
+.checksHeadingAmber { color: var(--amber); }
+.checksHeadingRed { color: var(--red); }
+
+.checksSubline {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.checksToggleAllBtn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.checksToggleAllBtn:hover {
+  text-decoration: underline;
+}
+
+.checksEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  font-size: 13px;
+  color: var(--muted);
+  border-radius: 0 0 9px 9px;
+}
+
+.checksList {
+  display: flex;
+  flex-direction: column;
+}
+
+.checkItem {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.checkItem:first-child {
+  border-top: 0;
+}
+
+.checkItem:last-child,
+.checkItem:last-child > .checkItemTrigger,
+.checkItem:last-child > .checkStaticRow,
+.checkItem:last-child > .checkItemExpand {
+  border-radius: 0 0 9px 9px;
+}
+
+.checkItemFocused > .checkItemTrigger {
+  background: var(--accent-soft);
+}
+
+.checkItemTrigger,
+.checkStaticRow {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px 12px 16px;
+  color: var(--text);
+  text-align: left;
+}
+
+.checkItemTrigger {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.checkItemTrigger:hover {
+  background: var(--surface-2);
+}
+
+.checkEdgeBar {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3.5px;
+  border-radius: 0 3px 3px 0;
+}
+
+.checkEdgeGreen { background: var(--green); }
+.checkEdgeAmber { background: var(--dot-amber); }
+.checkEdgeRed { background: var(--red); }
+
+.checkItemTitleWrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.checkItemName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.checkItemMeta {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkItemRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.checkBonusText {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+.checksDetailsLink {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.checksDetailsLink:hover {
+  text-decoration: underline;
+}
+
+.checkItemExpand {
+  padding: 4px 18px 14px 40px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.checkExpandEmpty {
+  margin: 10px 0 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.checkCriteriaList {
+  display: flex;
+  flex-direction: column;
+}
+
+.checkCriterionRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.checkCriterionRow:first-child {
+  border-top: 0;
+}
+
+.critGlyph {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+}
+
+.critGlyph::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.critGlyphDone::after {
+  background: var(--dot-green);
+}
+
+.critGlyphProgress::after {
+  background: var(--dot-amber);
+}
+
+.critGlyphMissing::after {
+  background: var(--dot-red);
+}
+
+.checkCriterionIcon {
+  display: inline-flex;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.checkCriterionCopy {
+  min-width: 0;
+  flex: 1;
+}
+
+.checkCriterionTitle {
+  display: block;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.checkCriterionMeta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkCriterionStatus {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.checkThresholdNote {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.checkThresholdNote strong {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.checkThresholdOptions {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+  .candidateSingleMain {
+    padding: 18px 14px 32px;
+  }
+
+  .timelineBlock {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .timelineBlock:not(:last-child)::before {
+    left: 21px;
+  }
+
+  .timelineDonutWrap {
+    width: 42px;
+    height: 42px;
+  }
+
+  .timelineDonutWrap svg {
+    width: 42px;
+    height: 42px;
+  }
+
+  .checkItemExpand {
+    padding: 4px 14px 12px 18px;
+  }
+
+  .checkCriterionRow {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 1120px) {
+  .comparePage .compareMatrixWrap { flex: none; max-height: 75dvh; }
+  .compareTools .workspaceInlineFilters { margin-left: 0; }
+  .compareStats { gap: 6px 18px; }
+  .compareStats span + span { border: 0; padding: 0; margin: 0; }
+}
+@media (max-width: 768px) {
+  .staffingInspector .inspectorActions .secondaryBtnSm { padding-inline: 8px; gap: 4px; }
+  .staffingInspector .inspectorActions { gap: 5px; }
+  .compareStats, .compareNotice { padding: 10px 16px; font-size: 12px; gap: 5px 14px; }
+  .compareTools .workspaceInlineFilters { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compareTools .workspaceSearchWrap, .compareTools .workspaceFilterSelect { min-width: 0; width: 100%; max-width: none; }
+  .compareTools .workspaceTab { font-size: 13px; padding-bottom: 8px; }
+  .compareTools .workspaceTabs { flex-wrap: wrap; gap: 6px 12px; }
+  .compareTools .workspaceTabs .backLink { padding-bottom: 8px; }
+  .compareTools .workspaceSearchInput { font-size: 13px; }
+  .compareMatrix .stickyEmployee { width: 230px; min-width: min(230px, 60vw); }
+  .compareMatrix .employeeCell { min-width: 0; }
+  .compareMatrix tr > :last-child { padding-right: 10px; }
+  .compareActions .secondaryBtnSm { padding-inline: 7px; }
+}
+
+/* ============================================================================
+   МОДУЛЬ 3: КАРТЫ РАЗВИТИЯ / ТРАЕКТОРИИ АДАПТАЦИИ
+   (Full-bleed строки с 1px разделителями, без карточного супа и микро-текста)
+   ============================================================================ */
+
+.roadmapMatrixBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.15s ease;
+}
+
+.roadmapMatrixBadge:hover {
+  opacity: 0.85;
+}
+
+.roadmapIconActionBtn {
+  padding-inline: 8px;
+}
+
+.roadmapMatrixIconLink {
+  position: relative;
+  overflow: visible;
+  text-decoration: none;
+}
+
+.roadmapCornerCount {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+
+.roadmapCornerCountDraft {
+  background: var(--muted);
+}
+
+/* Компактный счётчик документов 4(2) со всплывающей подсказкой при наведении */
+.docsCompactWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+
+.docsVerifiedNum {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.docsIssuesNum {
+  font-weight: 650;
+}
+
+.docsIssuesAmber {
+  color: var(--amber);
+}
+
+.docsIssuesRed {
+  color: var(--red);
+}
+
+.docsHoverTooltip {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: max-content;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-3px, -50%);
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  pointer-events: none;
+}
+
+.docsCompactWrap:hover .docsHoverTooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(0, -50%);
+}
+
+/* Оранжевая звёздочка обязательной компетенции в инспекторе должности */
+.requiredOrangeStar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.requiredOrangeStar svg {
+  fill: var(--accent);
+}
+
+/* Реестр карт развития (/hr/roadmaps) */
+.roadmapsListHeader,
+.roadmapsListRow {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.4fr) minmax(190px, 1.25fr) 118px minmax(150px, 0.95fr) 115px 125px 24px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 24px;
+}
+
+.roadmapsListHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.roadmapsListRow {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.roadmapsListRow:hover {
+  background: var(--row-hover);
+}
+
+.roadmapsListRow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.roadmapRoleInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.roadmapProgressCell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.roadmapProgressTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.roadmapReadinessCell,
+.roadmapPeriodCell {
+  font-size: 13.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.roadmapRowChevron {
+  display: inline-flex;
+  justify-content: flex-end;
+  color: var(--muted);
+}
+
+/* Детальная страница маршрута (/hr/roadmaps/:planId) и кабинет сотрудника (/roadmap) */
+.roadmapDetailBody {
+  overflow-y: auto;
+  background: var(--surface);
+}
+
+.roadmapDetailHeadingRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.roadmapDetailFacts {
+  margin: 4px 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.roadmapDetailEmpLink {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.roadmapDetailEmpLink:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.roadmapSummaryStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 14px 24px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.roadmapSummaryStrip strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.roadmapSummaryMain {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+
+.roadmapSummaryBarWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.roadmapSummaryTrack {
+  width: 140px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.roadmapSummaryFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.roadmapSummaryNote {
+  font-size: 13.5px;
+  color: var(--muted);
+  max-width: 65ch;
+}
+
+.roadmapSummaryRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.roadmapSummaryDeadline {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.badgeOrange {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+/* Блок выбора альтернатив в черновике */
+.roadmapChoicesBand {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.roadmapChoicesToggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.roadmapChoicesToggle:hover {
+  background: var(--row-hover);
+}
+
+.roadmapChoicesBody {
+  padding: 4px 24px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+}
+
+.roadmapChoiceGroup {
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roadmapChoiceGroupHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.roadmapChoiceOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roadmapChoiceOptTitle {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.roadmapChoiceOptMeta {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.roadmapCheckboxRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.roadmapCheckboxRow input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* 4-фазный таймлайн (RoadmapTimeline) */
+.roadmapTimeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.roadmapPhaseSection {
+  display: flex;
+  flex-direction: column;
+}
+
+.roadmapPhaseBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.roadmapPhaseSection:first-child .roadmapPhaseBar {
+  border-top: 0;
+}
+
+.roadmapPhaseTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.roadmapPhaseIcon {
+  display: inline-flex;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.roadmapPhaseTitle {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.roadmapPhaseCount {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.roadmapPhaseList {
+  display: flex;
+  flex-direction: column;
+}
+
+.roadmapRow {
+  display: grid;
+  grid-template-columns: minmax(240px, 1.85fr) minmax(180px, 1.15fr) minmax(170px, 1.1fr) 116px;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 15px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+  transition: background-color 0.14s ease;
+}
+
+.roadmapCompCol {
+  min-width: 0;
+}
+
+.roadmapRow:hover {
+  background: var(--row-hover);
+}
+
+.roadmapRowSkipped {
+  opacity: 0.58;
+}
+
+.roadmapStepCol {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.roadmapStatusDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+
+.roadmapDotDone { background: var(--dot-green); }
+.roadmapDotProgress { background: var(--accent); }
+.roadmapDotOverdue { background: var(--dot-red); }
+.roadmapDotPending { background: var(--border-strong); }
+
+.roadmapTypeIcon {
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.roadmapStepCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.roadmapStepTitleRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.roadmapStepTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.roadmapStepTitleLink {
+  text-decoration: none;
+  color: var(--text);
+  border-bottom: 1px solid var(--accent-border);
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.roadmapStepTitleLink:hover {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.roadmapInlineTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.roadmapStepComp {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.roadmapStepNote {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+  max-width: 65ch;
+}
+
+.roadmapDatesCol {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.roadmapDatesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roadmapDateText {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.roadmapDateOverdue {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.roadmapOverdueLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--red);
+  white-space: nowrap;
+}
+
+.roadmapBarTrack {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.roadmapBarFill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+}
+
+.roadmapBarDone { background: var(--dot-green); }
+.roadmapBarProgress { background: var(--accent); }
+.roadmapBarOverdue { background: var(--dot-red); }
+.roadmapBarPending { background: var(--border-strong); }
+.roadmapBarSkipped { background: var(--muted); opacity: 0.45; }
+
+.roadmapSourceCol {
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.roadmapSourceStack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.roadmapSourceText {
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+.roadmapSourceMuted {
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.roadmapSourceDone {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.roadmapSourceMentor {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.roadmapTaskLink {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.roadmapTaskLink:hover {
+  text-decoration: underline;
+}
+
+.roadmapTaskStatus {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.roadmapActionsCol {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.iconBtnAccent {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: transparent;
+}
+
+.iconBtnAccent:hover {
+  color: var(--accent-hover);
+  border-color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+
+.iconBtnDanger:hover {
+  color: var(--red);
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+/* Preview & Modal */
+.roadmapPreviewBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.roadmapPreviewFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.roadmapPreviewFacts strong {
+  color: var(--text);
+}
+
+.roadmapPreviewMeta {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.roadmapPreviewWarn {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.roadmapReadonlyTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 4px 0;
+}
+
+.roadmapModal {
+  position: relative;
+  width: min(500px, calc(100vw - 32px));
+  padding: 24px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.22);
+}
+
+.roadmapModalTitle {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.015em;
+}
+
+.roadmapModalText {
+  margin: 8px 0 14px;
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.roadmapModalChecks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0 16px;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.roadmapModalActions {
+  margin-top: 18px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* История маршрутов и требования должности сотрудника */
+.roadmapHistorySection {
+  margin-top: 12px;
+}
+
+.roadmapHistoryList {
+  display: flex;
+  flex-direction: column;
+}
+
+.roadmapHistoryItem {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.roadmapHistoryTrigger,
+.roadmapHistoryLinkRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 24px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.roadmapHistoryItem .roadmapHistoryTrigger {
+  border-bottom: 0;
+}
+
+.roadmapHistoryTrigger:hover,
+.roadmapHistoryLinkRow:hover {
+  background: var(--row-hover);
+}
+
+.roadmapHistoryTitleWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.roadmapHistoryTitleWrap strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.roadmapHistoryTitleWrap span {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.roadmapReqContainer {
+  display: flex;
+  flex-direction: column;
+}
+
+.roadmapReqSection {
+  display: flex;
+  flex-direction: column;
+}
+
+.roadmapReqProse {
+  padding: 16px 24px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  max-width: 74ch;
+}
+
+.roadmapReqProse p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.roadmapReqExtra {
+  margin-top: 10px !important;
+  color: var(--text-2);
+}
+
+@media (max-width: 1120px) {
+  .roadmapsListHeader,
+  .roadmapsListRow {
+    grid-template-columns: minmax(190px, 1.4fr) minmax(160px, 1.1fr) 110px minmax(140px, 1fr) 110px 24px;
+    padding: 12px 18px;
+  }
+
+  .roadmapRow {
+    grid-template-columns: minmax(200px, 1.5fr) minmax(140px, 1fr) minmax(150px, 1fr) 116px;
+    padding: 14px 18px;
+  }
+
+  .roadmapSourceCol {
+    grid-column: 1 / -1;
+    padding-left: 36px;
+  }
+}
+
+@media (max-width: 768px) {
+  .roadmapsListHeader,
+  .roadmapsListRow {
+    grid-template-columns: minmax(0, 1fr) auto auto 20px;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .roadmapSummaryStrip,
+  .roadmapPhaseBar,
+  .roadmapChoicesToggle,
+  .roadmapChoicesBody,
+  .roadmapHistoryTrigger,
+  .roadmapHistoryLinkRow,
+  .roadmapReqProse {
+    padding-inline: 14px;
+  }
+
+  .roadmapRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .roadmapSourceCol {
+    padding-left: 0;
+  }
+
+  .roadmapActionsCol {
+    justify-content: flex-start;
+  }
+}
+
+/* ============================================================================
+   ДИАГРАММА ГАНТА ДЛЯ КАРТ РАЗВИТИЯ (Список / Диаграмма Ганта)
+   ============================================================================ */
+
+.roadmapViewBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 10px 16px;
+  padding: 10px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.roadmapViewSwitcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.roadmapViewBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.roadmapViewBtn:hover {
+  color: var(--text);
+}
+
+.roadmapViewBtnActive {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.roadmapGanttControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ganttFrame {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 240px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+
+/* Левая колонка (дерево фаз и шагов) */
+.ganttLeftPane {
+  width: 370px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  z-index: 3;
+  box-shadow: 4px 0 10px -6px rgba(15, 23, 42, 0.12);
+}
+
+.ganttLeftHeader {
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 16px 0 24px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.ganttLeftHeaderTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ganttLeftHeaderRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ganttAddBtn {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.ganttAddBtn:hover {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.ganttLeftBody {
+  display: flex;
+  flex-direction: column;
+}
+
+.ganttLeftRow {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 16px 0 20px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  width: 100%;
+  transition: background-color 0.12s ease;
+}
+
+.ganttLeftPhaseRow {
+  background: var(--surface-2);
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.ganttLeftItemRow {
+  padding-left: 34px;
+  font-size: 13.5px;
+}
+
+.ganttRowClickable {
+  cursor: pointer;
+}
+
+.ganttRowHover {
+  background: var(--row-hover) !important;
+}
+
+.ganttPhaseChevron {
+  display: inline-flex;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.ganttPhaseMiniIcon {
+  display: inline-flex;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.ganttLeftPhaseLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.ganttLeftPhaseCount {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.ganttStatusMarker {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.ganttMarkerDone { background: var(--dot-green); }
+.ganttMarkerProgress { background: var(--accent); }
+.ganttMarkerOverdue { background: var(--dot-red); }
+.ganttMarkerPending { background: #64748b; }
+.ganttMarkerSkipped { background: var(--border-strong); }
+
+.ganttLeftItemTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ganttLeftDueDate {
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Правая прокручиваемая временная шкала */
+.ganttRightScroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--surface);
+}
+
+.ganttCanvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.ganttCalendarHeader {
+  height: 60px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.ganttHeaderTopRow {
+  height: 28px;
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ganttHeaderGroupCell {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-right: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.ganttHeaderBottomRow {
+  height: 32px;
+  display: flex;
+}
+
+.ganttHeaderColCell {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ganttHeaderWeekend {
+  color: var(--muted);
+}
+
+.ganttHeaderToday {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.ganttHeaderTodayBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+/* Сетка строк и фоновые полосы выходных */
+.ganttGridBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.ganttGridBackdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ganttGridCol {
+  flex-shrink: 0;
+  height: 100%;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.ganttWeekendCol {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    rgba(148, 163, 184, 0.13) 5px 7px
+  );
+}
+
+:global(.dark) .ganttWeekendCol {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    rgba(255, 255, 255, 0.045) 5px 7px
+  );
+}
+
+.ganttTodayLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--accent);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.ganttTodayPill {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ganttTrackRow {
+  position: relative;
+  height: 44px;
+  border-bottom: 1px solid var(--border-subtle);
+  z-index: 1;
+  transition: background-color 0.12s ease;
+}
+
+.ganttTrackPhaseRow {
+  background: rgba(148, 163, 184, 0.05);
+}
+
+:global(.dark) .ganttTrackPhaseRow {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* Сводная полоса фазы */
+.ganttPhaseBar {
+  position: absolute;
+  top: 18px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  z-index: 2;
+}
+
+.ganttPhaseBarDone {
+  background: var(--dot-green);
+}
+
+/* Полоса шага + подпись справа (как в примере) */
+.ganttBarAnchor {
+  position: absolute;
+  top: 9px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+  max-width: calc(100% - 8px);
+}
+
+.ganttTaskBar {
+  position: relative;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: default;
+  transition: filter 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.ganttTaskBarInteractive {
+  cursor: pointer;
+}
+
+.ganttTaskBarInteractive:hover {
+  filter: brightness(0.95);
+}
+
+:global(.dark) .ganttTaskBarInteractive:hover {
+  filter: brightness(1.12);
+}
+
+.ganttTaskBarInteractive:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ganttBarDone {
+  background: var(--green-soft);
+  border-color: rgba(24, 136, 102, 0.45);
+}
+
+.ganttBarProgress {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.ganttBarOverdue {
+  background: var(--red-soft);
+  border-color: rgba(198, 72, 67, 0.5);
+}
+
+.ganttBarPending {
+  background: rgba(99, 126, 189, 0.18);
+  border-color: rgba(99, 126, 189, 0.38);
+}
+
+:global(.dark) .ganttBarPending {
+  background: rgba(129, 157, 224, 0.22);
+  border-color: rgba(129, 157, 224, 0.42);
+}
+
+.ganttBarSkipped {
+  background: var(--surface-3);
+  border: 1px dashed var(--border-strong);
+  opacity: 0.7;
+}
+
+.ganttBarInnerProgress {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(240, 74, 45, 0.26);
+  pointer-events: none;
+}
+
+.ganttBarTrailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ganttMentorAvatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.ganttBarCaption {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ganttBarMeta {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+@media (max-width: 1120px) {
+  .ganttLeftPane {
+    width: 290px;
+  }
+
+  .roadmapViewBar {
+    padding-inline: 18px;
+  }
+}
+
+@media (max-width: 768px) {
+  .roadmapViewBar {
+    padding-inline: 14px;
+  }
+
+  .ganttLeftPane {
+    width: 210px;
+  }
+
+  .ganttLeftHeader {
+    padding: 0 10px 0 14px;
+  }
+
+  .ganttLeftRow {
+    padding: 0 10px 0 12px;
+  }
+
+  .ganttLeftItemRow {
+    padding-left: 20px;
+  }
+
+  .ganttBarCaption {
+    max-width: 140px;
+  }
+}
+
+/* ==========================================================================
+   Profile Readiness Stacked Charts, Status Items & Document Upload Redesign
+   ========================================================================== */
+
+.profileRightScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.readinessChartsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px 26px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.readinessChartBlock {
+  display: flex;
+  flex-direction: column;
+}
+
+.readinessChartHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.readinessChartTitle {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.readinessChartLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.readinessChartLink:hover {
+  opacity: 0.8;
+  text-decoration: underline;
+}
+
+.readinessChartRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.stackedBarTrack {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  position: relative;
+}
+
+.stackedBarEmpty {
+  width: 100%;
+  border-radius: 6px;
+}
+
+.stackedBarSegment {
+  position: relative;
+  height: 100%;
+  min-width: 6px;
+  cursor: pointer;
+  outline: none;
+  transition: width 0.3s cubic-bezier(0.23, 1, 0.32, 1), filter 0.15s ease;
+}
+
+.stackedBarSegment:hover,
+.stackedBarSegment:focus-visible {
+  filter: brightness(0.94);
+  z-index: 6;
+}
+
+:global(.dark) .stackedBarSegment:hover,
+:global(.dark) .stackedBarSegment:focus-visible {
+  filter: brightness(1.1);
+}
+
+.stackedBarTooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translateX(-50%) translateY(3px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  z-index: 25;
+  font-variant-numeric: tabular-nums;
+}
+
+.stackedBarTooltip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border-width: 5px 5px 0 5px;
+  border-style: solid;
+  border-color: var(--surface) transparent transparent transparent;
+}
+
+.stackedBarTooltipLeft {
+  left: 0;
+  transform: translateX(0) translateY(3px);
+}
+
+.stackedBarTooltipLeft::after {
+  left: 14px;
+  transform: none;
+}
+
+.stackedBarTooltipRight {
+  left: auto;
+  right: 0;
+  transform: translateX(0) translateY(3px);
+}
+
+.stackedBarTooltipRight::after {
+  left: auto;
+  right: 14px;
+  transform: none;
+}
+
+.stackedBarSegment:hover .stackedBarTooltip,
+.stackedBarSegment:focus-visible .stackedBarTooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.stackedBarSegment:hover .stackedBarTooltipLeft,
+.stackedBarSegment:focus-visible .stackedBarTooltipLeft,
+.stackedBarSegment:hover .stackedBarTooltipRight,
+.stackedBarSegment:focus-visible .stackedBarTooltipRight {
+  transform: translateX(0) translateY(0);
+}
+
+.stackedBarTooltipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.stackedBarTooltipLabel {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.stackedBarTooltip strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.stackedBarTooltipCount {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.stackedBarPercent {
+  flex: 0 0 auto;
+  min-width: 48px;
+  text-align: right;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.stackedBarLegend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.stackedBarLegendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stackedBarLegendDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* Paired chart + detailed items sections */
+.readinessBlockSection {
+  padding: 20px 26px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.readinessBlockSection:last-child {
+  border-bottom: 0;
+  padding-bottom: 26px;
+}
+
+.readinessBlockEmpty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.readinessItemsList {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 4px;
+}
+
+.readinessItemRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.readinessItemRow:last-child {
+  border-bottom: 0;
+}
+
+.readinessItemBtn {
+  width: 100%;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
+}
+
+.readinessItemBtn:hover {
+  background: var(--row-hover);
+}
+
+.readinessItemGlyph {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+}
+
+.readinessItemGlyph svg {
+  stroke-width: 2.2;
+}
+
+.readinessItemGlyphDone {
+  background: color-mix(in srgb, var(--chart-done) 16%, transparent);
+  color: var(--chart-done);
+}
+
+.readinessItemGlyphProgress {
+  background: color-mix(in srgb, var(--chart-progress) 18%, transparent);
+  color: var(--chart-progress);
+}
+
+.readinessItemGlyphFail {
+  background: color-mix(in srgb, var(--chart-fail) 16%, transparent);
+  color: var(--chart-fail);
+}
+
+.readinessCompName {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.readinessCompPct {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--chart-progress);
+}
+
+/* Moodle courses tab: plain colored status text without badge card */
+.moodleStatusText {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.moodleStatusDone {
+  color: var(--green);
+}
+
+.moodleStatusProgress {
+  color: var(--amber);
+}
+
+/* Documents tab: compact status icon with custom hover tooltip */
+.docStatusWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.docStatusCircle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  transition: transform 0.14s ease;
+}
+
+.docStatusWrap:hover .docStatusCircle {
+  transform: scale(1.06);
+}
+
+.docStatusOk {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.docStatusPending {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.docStatusFail {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.docStatusTooltip {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-2px);
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  z-index: 20;
+}
+
+.docStatusWrap:hover .docStatusTooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* Documents tab: rounded dashed upload card below documents list */
+.docUploadCardWrap {
+  padding: 20px 28px 28px;
+}
+
+.docUploadCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--surface-2);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  flex-wrap: wrap;
+}
+
+.docUploadCard:hover,
+.docUploadCardDragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.docUploadTextStack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.docUploadTitle {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.docUploadSub {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
 }

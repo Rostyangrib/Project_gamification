@@ -24,7 +24,7 @@ test('sidebar menu items show only role-appropriate sections', () => {
   assert.deepEqual(getNavMenuKeysForRole('admin'), ['admin', 'hr', 'manager', 'leaderboards', 'statistics', 'assistant']);
   assert.deepEqual(getNavMenuKeysForRole('hr'), ['hr', 'statistics', 'assistant', 'leaderboards']);
   assert.deepEqual(getNavMenuKeysForRole('manager'), ['manager', 'hr', 'leaderboards', 'statistics', 'assistant']);
-  assert.deepEqual(getNavMenuKeysForRole('user'), ['home', 'leaderboards', 'statistics']);
+  assert.deepEqual(getNavMenuKeysForRole('user'), ['home', 'roadmap', 'leaderboards', 'statistics']);
 });
 
 test('route access and capability helpers enforce 4-role boundaries', () => {
@@ -53,6 +53,10 @@ test('route access and capability helpers enforce 4-role boundaries', () => {
   assert.equal(canAccessRoute('hr', '/hr/employees/5'), true);
   assert.equal(canAccessRoute('manager', '/hr/employees'), true);
   assert.equal(canAccessRoute('user', '/hr/staffing'), false);
+  for (const role of ['admin', 'hr', 'manager', 'user']) {
+    assert.equal(canAccessRoute(role, '/hr/staffing/1/compare'), role !== 'user');
+    assert.equal(canAccessRoute(role, '/hr/staffing/1/compare/2'), role !== 'user');
+  }
 
   assert.equal(canAccessRoute('hr', '/assistant/chat'), true);
   assert.equal(canAccessRoute('hr', '/statistics'), true);
@@ -61,6 +65,11 @@ test('route access and capability helpers enforce 4-role boundaries', () => {
   assert.equal(canAccessRoute('manager', '/admin'), false);
   assert.equal(canAccessRoute('admin', '/admin'), true);
   assert.equal(canAccessRoute('user', '/'), true);
+  assert.equal(canAccessRoute('user', '/roadmap'), true);
+  assert.equal(canAccessRoute('hr', '/roadmap'), false);
+  assert.equal(canAccessRoute('hr', '/hr/roadmaps'), true);
+  assert.equal(canAccessRoute('manager', '/hr/roadmaps/12'), true);
+  assert.equal(canAccessRoute('user', '/hr/roadmaps'), false);
   assert.equal(canAccessRoute('user', '/assistant'), false);
 
   assert.equal(getRoleLabel('hr'), 'HR');

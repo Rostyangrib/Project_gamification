@@ -1,0 +1,56 @@
+# Local Docker Desktop override. Vite serves the browser and proxies API requests to web.
+services:
+  web:
+    ports: !reset []
+    environment:
+      DEV_RELOAD: "true"
+      WATCHFILES_FORCE_POLLING: "true"
+      PYTHONDONTWRITEBYTECODE: "1"
+    # Mount application code only, keeping local environment files and Windows
+    # node_modules outside the Python reload tree.
+    volumes:
+      - ./backend/app:/app/backend/app:ro
+      - ./auth.py:/app/auth.py:ro
+      - ./database.py:/app/database.py:ro
+      - ./db.py:/app/db.py:ro
+      - ./dependencies.py:/app/dependencies.py:ro
+      - ./hr_analytics.py:/app/hr_analytics.py:ro
+      - ./hr_competencies_service.py:/app/hr_competencies_service.py:ro
+      - ./hr_moodle_sync.py:/app/hr_moodle_sync.py:ro
+      - ./hr_roadmap_service.py:/app/hr_roadmap_service.py:ro
+      - ./mail_yc_function.py:/app/mail_yc_function.py:ro
+      - ./main.py:/app/main.py:ro
+      - ./moodle_activity.py:/app/moodle_activity.py:ro
+      - ./moodle_api.py:/app/moodle_api.py:ro
+      - ./routes.py:/app/routes.py:ro
+      - ./routes_chat.py:/app/routes_chat.py:ro
+      - ./routes_delete.py:/app/routes_delete.py:ro
+      - ./routes_get.py:/app/routes_get.py:ro
+      - ./routes_hr.py:/app/routes_hr.py:ro
+      - ./routes_hr_roadmaps.py:/app/routes_hr_roadmaps.py:ro
+      - ./routes_hr_staffing.py:/app/routes_hr_staffing.py:ro
+      - ./routes_mail.py:/app/routes_mail.py:ro
+      - ./routes_organization.py:/app/routes_organization.py:ro
+      - ./routes_post.py:/app/routes_post.py:ro
+      - ./routes_put.py:/app/routes_put.py:ro
+      - ./schemas.py:/app/schemas.py:ro
+      - ./schemas_hr_roadmaps.py:/app/schemas_hr_roadmaps.py:ro
+      - ./schemas_hr_staffing.py:/app/schemas_hr_staffing.py:ro
+  frontend-dev:
+    build:
+      context: .
+      target: frontend-dev
+    environment:
+      DEV_BACKEND_URL: http://web:8000
+    ports:
+      - "127.0.0.1:8080:3000"
+    volumes:
+      - ./frontend/src:/app/frontend/src:ro
+      - ./frontend/public:/app/frontend/public:ro
+      - ./frontend/index.html:/app/frontend/index.html:ro
+      - ./frontend/vite.config.js:/app/frontend/vite.config.js:ro
+      - ./frontend/tailwind.config.js:/app/frontend/tailwind.config.js:ro
+      - ./frontend/postcss.config.js:/app/frontend/postcss.config.js:ro
+    depends_on:
+      web: {condition: service_healthy}
+    restart: unless-stopped

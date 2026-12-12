@@ -5,6 +5,7 @@ import { useApi } from '../../api/client.js';
 import {
   BookIcon,
   ChecklistIcon,
+  ChevronIcon,
   ClockIcon,
   CloseIcon,
   DocumentIcon,
@@ -502,7 +503,7 @@ export default function CompetenciesSection({
             <span className={styles.alignRight}>Задания</span>
             <span className={styles.alignRight}>Опыт</span>
             <span className={styles.alignRight}>Документы</span>
-            <span className={`${styles.listWideOnly} ${styles.alignRightCell}`}>Правило зачёта</span>
+            <span aria-hidden="true" />
           </div>
 
           <div className={styles.staffingListScroll}>
@@ -537,14 +538,6 @@ export default function CompetenciesSection({
             ) : (
               filteredCompetencies.map((comp) => {
                 const isSelected = selectedComp?.id === comp.id;
-                const severity = getCompetencySeverity(comp);
-                const dotClass =
-                  severity === 'green'
-                    ? styles.dotGreen
-                    : severity === 'red'
-                      ? styles.dotRed
-                      : styles.dotAmber;
-                const ruleSummary = formatCompetencyRuleSummary(comp);
                 const countsByType = getCriteriaTypeCounts(comp);
 
                 return (
@@ -556,7 +549,6 @@ export default function CompetenciesSection({
                     aria-pressed={isSelected}
                   >
                     <span className={styles.staffingRowMain}>
-                      <span className={`${styles.staffingDot} ${dotClass}`} aria-hidden="true" />
                       <span className={styles.staffingRowTitle}>
                         {formatCompetencyTitle(comp.name, comp.grade_label)}
                       </span>
@@ -580,8 +572,8 @@ export default function CompetenciesSection({
                       {countsByType.document > 0 ? countsByType.document : '—'}
                     </span>
 
-                    <span className={`${styles.listWideOnly} ${styles.alignRightCell}`}>
-                      <span className={`${styles.tag} ${styles.tabular}`}>{ruleSummary}</span>
+                    <span className={styles.employeesRowChevron} aria-hidden="true">
+                      <ChevronIcon direction="right" size={16} />
                     </span>
                   </button>
                 );
@@ -717,12 +709,19 @@ export default function CompetenciesSection({
                             </td>
                             <td className={styles.alignRight}>
                               {crit.is_mandatory || selectedComp.rule_mode === 'all_required' ? (
-                                <span className={`${styles.badge} ${styles.badgeAccent}`}>
-                                  Обязательное
+                                <span
+                                  className={styles.requiredAsterisk}
+                                  title="Обязательное условие"
+                                  aria-label="Обязательное условие"
+                                >
+                                  *
                                 </span>
                               ) : (
-                                <span className={`${styles.badge} ${styles.badgeNeutral}`}>
-                                  +{crit.points ?? 0} б.
+                                <span
+                                  className={styles.criterionPointsPlain}
+                                  title={`Даёт ${crit.points ?? 0} б.`}
+                                >
+                                  +{crit.points ?? 0}
                                 </span>
                               )}
                             </td>

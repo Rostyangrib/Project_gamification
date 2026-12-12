@@ -1,4 +1,4 @@
-"""REST API Модуля 2: штатное расписание, карточки компетенций и кадровые профили сотрудников."""
+"""REST API штатного расписания, компетенций, кадровых профилей и сравнения кандидатов."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, unquote
 import uuid
 
@@ -20,6 +20,8 @@ from database import (
     Competency,
     CompetencyCriterion,
     Department,
+    DevelopmentPlan,
+    DevelopmentPlanItem,
     EmployeeCriterionRecord,
     EmployeeDocument,
     MoodleCourseCache,
@@ -36,6 +38,7 @@ from hr_competencies_service import (
     effective_document_status,
     evaluate_competency_for_user,
     evaluate_formal_requirements,
+    evaluate_role_gap,
     is_document_expired,
 )
 from moodle_api import MoodleAPIError, list_moodle_courses, moodle_sync_enabled
@@ -741,18 +744,15 @@ def delete_staffing_role(
     db.query(User).filter(User.staffing_role_id == role.id).update(
         {User.staffing_role_id: None}, synchronize_session=False
     )
+    db.query(DevelopmentPlan).filter(DevelopmentPlan.target_role_id == role.id).update(
+        {DevelopmentPlan.target_role_id: None}, synchronize_session=False
+    )
     db.delete(role)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/staffing-roles/{role_id}/candidates")
-def list_staffing_role_candidates(
-    role_id: int,
-    current_user: dict = Depends(require_management_or_hr),
-    db: Session = Depends(get_db),
-):
-    actor: User = current_user["user"]
+def _comparison_role(db: Session, role_id: int) -> StaffingRole:
     role = (
         db.query(StaffingRole)
         .options(
@@ -767,22 +767,21 @@ def list_staffing_role_candidates(
     if not role:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Штатная должность не найдена")
 
-    query = db.query(User).filter(
-        User.is_active.is_(True),
-        User.role == "user",
-        or_(User.staffing_role_id.is_(None), User.staffing_role_id != role.id),
-    )
-    if actor.role == "manager":
-        managed_depts = _managed_department_ids(db, actor.id)
-        if managed_depts:
-            query = query.filter(
-                or_(User.manager_id == actor.id, User.department_id.in_(managed_depts))
-            )
-        else:
-            query = query.filter(User.manager_id == actor.id)
+    return role
 
-    users = query.order_by(User.last_name.asc(), User.first_name.asc()).all()
-    has_formal_requirements = any(
+
+def _visible_comparison_users(db: Session, actor: User):
+    query = db.query(User).filter(User.is_active.is_(True))
+    if actor.role == "manager":
+        query = query.filter(or_(
+            User.manager_id == actor.id,
+            User.department_id.in_(_managed_department_ids(db, actor.id)),
+        ))
+    return query
+
+
+def _has_formal_requirements(role: StaffingRole) -> bool:
+    return any(
         [
             role.req_experience_years is not None,
             role.req_age_min is not None or role.req_age_max is not None,
@@ -790,13 +789,9 @@ def list_staffing_role_candidates(
             bool(role.req_gender),
         ]
     )
-    if not users:
-        return {
-            "role_id": role.id,
-            "has_formal_requirements": has_formal_requirements,
-            "candidates": [],
-        }
 
+
+def _load_comparison_data(db: Session, users: list[User]):
     user_ids = [u.id for u in users]
     role_ids = list({u.staffing_role_id for u in users if u.staffing_role_id is not None})
     dept_ids = list({u.department_id for u in users if u.department_id is not None})
@@ -823,6 +818,32 @@ def list_staffing_role_candidates(
     enrollments_by_user: dict[int, dict[int, MoodleEnrollment]] = defaultdict(dict)
     for enr in db.query(MoodleEnrollment).filter(MoodleEnrollment.user_id.in_(user_ids)).all():
         enrollments_by_user[enr.user_id][enr.course_id] = enr
+
+    return roles_by_id, depts_by_id, docs_by_user, records_by_user, enrollments_by_user
+
+
+@router.get("/staffing-roles/{role_id}/candidates")
+def list_staffing_role_candidates(
+    role_id: int,
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    actor: User = current_user["user"]
+    role = _comparison_role(db, role_id)
+    query = _visible_comparison_users(db, actor).filter(
+        User.role == "user",
+        or_(User.staffing_role_id.is_(None), User.staffing_role_id != role.id),
+    )
+    users = query.order_by(User.last_name.asc(), User.first_name.asc()).all()
+    has_formal_requirements = _has_formal_requirements(role)
+    if not users:
+        return {
+            "role_id": role.id,
+            "has_formal_requirements": has_formal_requirements,
+            "candidates": [],
+        }
+
+    roles_by_id, depts_by_id, docs_by_user, records_by_user, enrollments_by_user = _load_comparison_data(db, users)
 
     role_comp_links = [
         link for link in (role.role_competencies or []) if link.competency is not None
@@ -905,6 +926,124 @@ def list_staffing_role_candidates(
         "role_id": role.id,
         "has_formal_requirements": has_formal_requirements,
         "candidates": candidates,
+    }
+
+
+@router.get("/staffing-roles/{role_id}/gap-matrix")
+def staffing_role_gap_matrix(
+    role_id: int,
+    scope: Literal["all", "assigned", "candidates"] = "all",
+    department_id: int | None = None,
+    user_ids: list[int] | None = Query(default=None),
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    role = _comparison_role(db, role_id)
+    query = _visible_comparison_users(db, current_user["user"]).filter(
+        or_(User.role == "user", (User.role == "manager") & (User.staffing_role_id == role.id))
+    )
+    if department_id is not None:
+        query = query.filter(User.department_id == department_id)
+    if user_ids is not None:
+        query = query.filter(User.id.in_(user_ids))
+
+    users = query.all()
+    assigned_count = sum(u.staffing_role_id == role.id for u in users)
+    candidates_count = len(users) - assigned_count
+    if scope != "all":
+        users = [u for u in users if (u.staffing_role_id == role.id) == (scope == "assigned")]
+
+    # Штат и вакансии относятся ко всей должности, независимо от среза людей.
+    filled = db.query(User).filter(User.staffing_role_id == role.id, User.is_active.is_(True)).count()
+    metadata = _serialize_staffing_role(role, filled)
+    metadata["has_formal_requirements"] = _has_formal_requirements(role)
+    metadata["competencies"] = [
+        {
+            **column,
+            "rule_mode": link.competency.rule_mode,
+            "criteria_count": len(link.competency.criteria),
+        }
+        for column, link in zip(metadata["competencies"], role.role_competencies)
+        if link.competency is not None
+    ]
+
+    roles, depts, docs, records, enrollments = _load_comparison_data(db, users)
+
+    roadmap_by_user: dict[int, dict[str, Any]] = {}
+    if users:
+        user_ids_list = [u.id for u in users]
+        plans = (
+            db.query(DevelopmentPlan)
+            .options(joinedload(DevelopmentPlan.items))
+            .filter(
+                DevelopmentPlan.target_role_id == role.id,
+                DevelopmentPlan.user_id.in_(user_ids_list),
+                DevelopmentPlan.status != "archived",
+            )
+            .all()
+        )
+        priority_map = {"active": 0, "draft": 1, "completed": 2}
+        plans_by_user: dict[int, list[DevelopmentPlan]] = defaultdict(list)
+        for p in plans:
+            plans_by_user[p.user_id].append(p)
+        for uid, u_plans in plans_by_user.items():
+            u_plans.sort(key=lambda p: (priority_map.get(p.status, 9), -p.id))
+            best = u_plans[0]
+            active_items = [it for it in (best.items or []) if it.status != "skipped"]
+            completed_items = sum(1 for it in active_items if it.status == "completed")
+            roadmap_by_user[uid] = {
+                "id": best.id,
+                "status": best.status,
+                "completed_items": completed_items,
+                "total_items": len(active_items),
+                "target_date": best.target_date.isoformat() if best.target_date else None,
+            }
+
+    rows = []
+    for user in users:
+        dept = depts.get(user.department_id)
+        current_role = roles.get(user.staffing_role_id)
+        rows.append({
+            "user_id": user.id,
+            "name": _user_display_name(user),
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "email": user.email,
+            "role": user.role,
+            "department_id": user.department_id,
+            "department": dept.name if dept else user.department or "",
+            "position": user.position,
+            "staffing_role_id": user.staffing_role_id,
+            "current_role_title": current_role.title if current_role else None,
+            "is_assigned_to_role": user.staffing_role_id == role.id,
+            "experience_years": user.experience_years,
+            "education_level": user.education_level,
+            "age": calculate_age(user.birth_date),
+            "roadmap": roadmap_by_user.get(user.id),
+            **evaluate_role_gap(role, user, records[user.id], enrollments[user.id], docs[user.id]),
+        })
+
+    rows.sort(key=lambda row: (
+        -row["readiness_percent"] if row["readiness_percent"] is not None else 1,
+        not row["formal"]["fits_criteria"],
+        row["gaps_summary"]["total_blocking_gaps"],
+        -row["strength_bonus_points"],
+        not row["is_assigned_to_role"],
+        (row["name"] or "").casefold(),
+    ))
+    scores = [row["readiness_percent"] for row in rows if row["readiness_percent"] is not None]
+    return {
+        "role": metadata,
+        "summary": {
+            "total_people": len(rows),
+            "assigned_count": assigned_count,
+            "candidates_count": candidates_count,
+            "ready_count": sum(row["readiness_status"] == "ready" for row in rows),
+            "partial_count": sum(row["readiness_status"] == "partial" for row in rows),
+            "gap_count": sum(row["readiness_status"] == "gap" for row in rows),
+            "avg_readiness_percent": int(sum(scores) / len(scores) + 0.5) if scores else None,
+        },
+        "rows": rows,
     }
 
 
@@ -1166,6 +1305,9 @@ def update_competency(
 
         for old_id, old_criterion in existing_by_id.items():
             if old_id not in kept_ids:
+                db.query(DevelopmentPlanItem).filter(
+                    DevelopmentPlanItem.criterion_id == old_id
+                ).update({DevelopmentPlanItem.criterion_id: None}, synchronize_session=False)
                 db.query(EmployeeCriterionRecord).filter(
                     EmployeeCriterionRecord.criterion_id == old_id
                 ).delete(synchronize_session=False)
@@ -1206,6 +1348,14 @@ def delete_competency(
     comp = db.query(Competency).filter(Competency.id == competency_id).first()
     if not comp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Карточка компетенции не найдена")
+    crit_ids = [cid for (cid,) in db.query(CompetencyCriterion.id).filter(CompetencyCriterion.competency_id == comp.id).all()]
+    if crit_ids:
+        db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.criterion_id.in_(crit_ids)).update(
+            {DevelopmentPlanItem.criterion_id: None}, synchronize_session=False
+        )
+    db.query(DevelopmentPlanItem).filter(DevelopmentPlanItem.competency_id == comp.id).update(
+        {DevelopmentPlanItem.competency_id: None}, synchronize_session=False
+    )
     db.delete(comp)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -14,7 +14,11 @@ import StatisticsPage from './pages/StatisticsPage.jsx';
 import EmployeeStatisticsPage from './pages/EmployeeStatisticsPage.jsx';
 import TaskDetailsPage from './pages/TaskDetailsPage.jsx';
 import HrWorkspacePage from './pages/HrWorkspacePage.jsx';
+import HrRoleComparisonPage from './pages/HrRoleComparisonPage.jsx';
+import HrRoleCandidateDetailPage from './pages/HrRoleCandidateDetailPage.jsx';
 import HrEmployeeProfilePage from './pages/HrEmployeeProfilePage.jsx';
+import HrRoadmapDetailPage from './pages/HrRoadmapDetailPage.jsx';
+import EmployeeRoadmapPage from './pages/EmployeeRoadmapPage.jsx';
 import McpApp from './mcp/App.tsx';
 import { ChatSessionProvider } from './mcp/context/ChatSessionContext.tsx';
 import {
@@ -56,7 +60,7 @@ function AppRoutes() {
   const canManageCompetitions = hasCompetitionsManagementAccess(role);
   const canOpenMcp = hasMcpAccess(role);
   const canOpenHr = hasHrWorkspaceAccess(role);
-  const isHrWorkspaceTab = ['/hr', '/hr/staffing', '/hr/competencies', '/hr/employees'].includes(location.pathname);
+  const isHrWorkspaceTab = ['/hr', '/hr/staffing', '/hr/competencies', '/hr/employees', '/hr/roadmaps'].includes(location.pathname);
   const transitionKey = location.pathname.startsWith('/assistant')
     ? '/assistant'
     : isHrWorkspaceTab
@@ -98,6 +102,16 @@ function AppRoutes() {
             />
             <Route path="/tasks/:taskId" element={<TaskDetailsPage />} />
             <Route
+              path="/roadmap"
+              element={
+                role === 'user'
+                  ? <EmployeeRoadmapPage />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
               path="/manager"
               element={
                 canManageCompetitions
@@ -138,6 +152,26 @@ function AppRoutes() {
               }
             />
             <Route
+              path="/hr/staffing/:roleId/compare"
+              element={
+                canOpenHr
+                  ? <HrRoleComparisonPage />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr/staffing/:roleId/compare/:userId"
+              element={
+                canOpenHr
+                  ? <HrRoleCandidateDetailPage />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
               path="/hr/competencies"
               element={
                 canOpenHr
@@ -160,6 +194,26 @@ function AppRoutes() {
             <Route
               path="/hr/employees/:userId"
               element={<HrEmployeeProfilePage />}
+            />
+            <Route
+              path="/hr/roadmaps"
+              element={
+                canOpenHr
+                  ? <HrWorkspacePage tab="roadmaps" />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
+            />
+            <Route
+              path="/hr/roadmaps/:planId"
+              element={
+                canOpenHr
+                  ? <HrRoadmapDetailPage />
+                  : user
+                    ? <Navigate to={defaultRoute} replace />
+                    : null
+              }
             />
             <Route
               path="/assistant/*"

@@ -1,4 +1,4 @@
-"""Чистая бизнес-логика оценки компетенций и формальных требований должностей (Модуль 2 / база для Модуля 3)."""
+"""Оценка компетенций, формальных требований и пробелов по штатной должности."""
 from __future__ import annotations
 
 from datetime import date
@@ -305,4 +305,204 @@ def evaluate_competency_for_user(
         "optional_total": optional_total,
         "strength_bonus_points": strength_bonus_points,
         "criteria": evaluated,
+    }
+
+
+def _criterion_weight_progress(crit: dict) -> float:
+    if crit["status"] == "completed":
+        return 1.0
+    if crit["status"] == "in_progress":
+        progress = float(crit.get("moodle_progress") or 0)
+        return min(0.95, progress / 100) if progress > 0 else 0.35
+    return 0.0
+
+
+def calculate_competency_progress_percent(evaluated_comp: dict) -> int:
+    comp = evaluated_comp
+    criteria = comp["criteria"]
+    if comp["status"] == "reached" or not criteria:
+        return 100
+
+    if comp["rule_mode"] == "all_required":
+        ratio = sum(map(_criterion_weight_progress, criteria)) / len(criteria)
+    else:
+        mandatory = [c for c in criteria if c["is_mandatory"]]
+        done = sum(map(_criterion_weight_progress, mandatory))
+        points, count = comp["min_optional_points"], comp["min_optional_count"]
+        if points or count:
+            # Обе цели должны выполняться одновременно.
+            optional_ratio = min(
+                1.0,
+                comp["optional_points_earned"] / points if points else 1.0,
+                comp["optional_done_count"] / count if count else 1.0,
+            )
+            weight = max(1, count)
+            ratio = (done + optional_ratio * weight) / (len(mandatory) + weight)
+        else:
+            ratio = done / len(mandatory) if mandatory else 0.0
+    return min(99, round(ratio * 100))
+
+
+def _build_criterion_gap_reason(crit: dict) -> str:
+    if crit.get("document_issue"):
+        return crit["document_issue"]
+    kind = crit["criterion_type"]
+    started = crit["status"] == "in_progress"
+    if kind == "moodle_course":
+        if started and crit.get("moodle_progress") is not None:
+            return f"Курс в процессе ({crit['moodle_progress']:g}%)"
+        return "Не пройден обязательный курс Moodle"
+    if kind == "project_task":
+        return "Задание в работе" if started else "Не сдано проектное задание"
+    if kind == "experience":
+        return "Не подтверждён требуемый опыт / стажировка"
+    return "Не подтверждён обязательный документ"
+
+
+def _gap_option(crit: dict) -> dict:
+    return {
+        "criterion_id": crit["id"],
+        "criterion_type": crit["criterion_type"],
+        "title": crit["title"],
+        "current_status": crit["status"],
+        "points": crit.get("points") or 0,
+        "moodle_course_id": crit.get("moodle_course_id"),
+        "moodle_course_name": crit.get("moodle_course_name"),
+        "moodle_progress": crit.get("moodle_progress"),
+        "target_duration_days": crit.get("target_duration_days"),
+    }
+
+
+def extract_competency_gaps(evaluated_comp: dict) -> list[dict]:
+    comp = evaluated_comp
+    if comp["status"] == "reached" or not comp["criteria"]:
+        return []
+    common = {
+        "competency_id": comp["competency_id"],
+        "competency_name": comp["name"],
+        "competency_grade": comp["grade_label"],
+        "is_required_competency": bool(comp.get("is_required", True)),
+    }
+    gaps, options = [], []
+    for crit in comp["criteria"]:
+        if crit["status"] == "completed":
+            continue
+        if comp["rule_mode"] == "all_required" or crit["is_mandatory"]:
+            gaps.append({
+                **common,
+                "gap_kind": "mandatory_criterion",
+                **_gap_option(crit),
+                "document_issue": crit.get("document_issue"),
+                "reason": _build_criterion_gap_reason(crit),
+            })
+        else:
+            options.append(_gap_option(crit))
+
+    if comp["rule_mode"] == "mandatory_and_points":
+        points = max(0, comp["min_optional_points"] - comp["optional_points_earned"])
+        count = max(0, comp["min_optional_count"] - comp["optional_done_count"])
+        reasons = []
+        if points:
+            reasons.append(f"Не хватает {points} б. по дополнительным условиям")
+        if count:
+            reasons.append(f"Осталось выполнить дополнительных условий — {count}")
+        if reasons:
+            gaps.append({
+                **common,
+                "gap_kind": "optional_threshold",
+                "points_missing": points,
+                "count_missing": count,
+                "available_options": sorted(options, key=lambda x: (-x["points"], x["criterion_id"])),
+                "reason": ". ".join(reasons),
+            })
+    return gaps
+
+
+def _summarize_gaps(gaps: list[dict]) -> dict:
+    durations = []
+    mandatory = 0
+    for gap in gaps:
+        if gap["gap_kind"] == "mandatory_criterion":
+            mandatory += 1
+            days = gap["target_duration_days"]
+        else:
+            days = min((o["target_duration_days"] for o in gap["available_options"]
+                        if o["target_duration_days"] is not None), default=None)
+        if days is not None:
+            durations.append(days)
+    return {
+        "mandatory_gaps_count": mandatory,
+        "optional_threshold_gaps_count": len(gaps) - mandatory,
+        "total_blocking_gaps": len(gaps),
+        "estimated_days": sum(durations) if durations else None,
+    }
+
+
+def evaluate_role_gap(
+    role: StaffingRole,
+    user: User,
+    records_by_criterion: dict[int, EmployeeCriterionRecord],
+    enrollments_by_course: dict[int, MoodleEnrollment],
+    documents_by_id: dict[int, EmployeeDocument],
+    *,
+    today: date | None = None,
+) -> dict[str, Any]:
+    checks = evaluate_formal_requirements(role, user, today=today)
+    mismatch = [ch["label"] for ch in checks if ch["status"] == "mismatch"]
+    missing = [ch["label"] for ch in checks if ch["status"] == "missing_data"]
+    formal = {
+        "checks": checks,
+        "matched": len(checks) - len(mismatch) - len(missing),
+        "mismatch": len(mismatch),
+        "missing_data": len(missing),
+        "total": len(checks),
+        "fits_criteria": not mismatch,
+        "mismatch_reasons": mismatch,
+        "missing_reasons": missing,
+    }
+
+    comps = []
+    for link in role.role_competencies:
+        if link.competency is None:
+            continue
+        comp = evaluate_competency_for_user(
+            link.competency, records_by_criterion, enrollments_by_course, documents_by_id,
+            is_required=bool(link.is_required), today=today,
+        )
+        # В матрице пустая карточка не создаёт пробел и не блокирует готовность.
+        if not comp["criteria"]:
+            comp["status"] = "reached"
+        comp["progress_percent"] = calculate_competency_progress_percent(comp)
+        comp["gaps"] = extract_competency_gaps(comp)
+        comps.append(comp)
+
+    required = [c for c in comps if c["is_required"]]
+    optional = [c for c in comps if not c["is_required"]]
+    base = required or optional
+    percent = None
+    if not base:
+        readiness = "ready" if formal["fits_criteria"] else "gap"
+    else:
+        percent = round(sum(c["progress_percent"] for c in base) / len(base))
+        if all(c["status"] == "reached" for c in base):
+            readiness = "ready"
+        elif percent >= 50 or any(c["status"] in ("reached", "in_progress") for c in base):
+            readiness = "partial"
+        else:
+            readiness = "gap"
+
+    gaps = [gap for c in base for gap in c["gaps"]]
+    return {
+        "formal": formal,
+        "readiness_percent": percent,
+        "readiness_status": readiness,
+        "required_competencies_reached": sum(c["status"] == "reached" for c in required),
+        "required_competencies_total": len(required),
+        "optional_competencies_reached": sum(c["status"] == "reached" for c in optional),
+        "optional_competencies_total": len(optional),
+        "strength_bonus_points": sum(c["strength_bonus_points"] for c in comps),
+        "competencies": comps,
+        "gaps": gaps,
+        "optional_gaps": [gap for c in optional for gap in c["gaps"]] if required else [],
+        "gaps_summary": _summarize_gaps(gaps),
     }

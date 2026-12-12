@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { API_BASE_URL, useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -16,9 +16,13 @@ import {
   EditIcon,
   PaperclipIcon,
   PlusIcon,
+  RouteIcon,
   TrashIcon,
   UploadIcon,
 } from '../components/DashboardIcons.jsx';
+import CreateRoadmapDrawer from '../components/hr/CreateRoadmapDrawer.jsx';
+import ProfileReadinessChart from '../components/hr/ProfileReadinessChart.jsx';
+import RoadmapTimeline from '../components/hr/RoadmapTimeline.jsx';
 import ConfirmDialog from '../mcp/components/ConfirmDialog.tsx';
 import {
   canEditHrCatalog,
@@ -37,6 +41,7 @@ import {
   getInitials,
   pluralizeRu,
 } from '../utils/hrCompetencies.js';
+import { ROADMAP_STATUS_LABELS, formatDateRangeRu } from '../utils/hrRoadmaps.js';
 import styles from '../styles/HrWorkspace.module.css';
 
 const CRITERION_ICONS = {
@@ -59,6 +64,7 @@ const PROFILE_TABS = [
   { key: 'competencies', label: 'Компетенции' },
   { key: 'documents', label: 'Документы' },
   { key: 'moodle', label: 'Курсы Moodle' },
+  { key: 'roadmap', label: 'Карта развития' },
 ];
 
 const EMPTY_DOC_FORM = {
@@ -116,22 +122,78 @@ function stripExtension(filename) {
   return name.slice(0, dotIdx);
 }
 
-function getCompStatusBadgeClass(status) {
-  if (status === 'reached') return styles.badgeGreen;
-  if (status === 'in_progress') return styles.badgeAmber;
-  return styles.badgeRed;
+function DocStatusGlyph({ status }) {
+  const label = DOC_STATUS_LABELS[status] || status || 'Неизвестно';
+  let toneClass = styles.docStatusFail;
+  let icon = <CloseIcon size={14} />;
+
+  if (status === 'verified') {
+    toneClass = styles.docStatusOk;
+    icon = <CheckIcon size={14} />;
+  } else if (status === 'pending') {
+    toneClass = styles.docStatusPending;
+    icon = (
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+        <line x1="12" y1="17" x2="12.01" y2="17" />
+      </svg>
+    );
+  }
+
+  return (
+    <span className={styles.docStatusWrap} aria-label={label}>
+      <span className={`${styles.docStatusCircle} ${toneClass}`} aria-hidden="true">
+        {icon}
+      </span>
+      <span className={styles.docStatusTooltip} role="tooltip">
+        {label}
+      </span>
+    </span>
+  );
 }
 
-function getDocStatusBadgeClass(status) {
-  if (status === 'verified') return styles.badgeGreen;
-  if (status === 'pending') return styles.badgeAmber;
-  return styles.badgeRed;
-}
-
-function getCheckBadgeClass(status) {
-  if (status === 'matched') return styles.badgeGreen;
-  if (status === 'mismatch') return styles.badgeAmber;
-  return styles.badgeNeutral;
+function ReadinessItemIcon({ state, label }) {
+  if (state === 'done') {
+    return (
+      <span
+        className={`${styles.readinessItemGlyph} ${styles.readinessItemGlyphDone}`}
+        role="img"
+        aria-label={label || 'Выполнено'}
+      >
+        <CheckIcon size={13} />
+      </span>
+    );
+  }
+  if (state === 'progress') {
+    return (
+      <span
+        className={`${styles.readinessItemGlyph} ${styles.readinessItemGlyphProgress}`}
+        role="img"
+        aria-label={label || 'В процессе'}
+      >
+        <ClockIcon size={13} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`${styles.readinessItemGlyph} ${styles.readinessItemGlyphFail}`}
+      role="img"
+      aria-label={label || 'Не выполнено'}
+    >
+      <CloseIcon size={13} />
+    </span>
+  );
 }
 
 function profileToForm(profile) {
@@ -153,6 +215,7 @@ function profileToForm(profile) {
 
 export default function HrEmployeeProfilePage() {
   const { userId } = useParams();
+  const location = useLocation();
   const api = useApi();
   const { user, token } = useAuth();
 
@@ -167,6 +230,9 @@ export default function HrEmployeeProfilePage() {
   const [departments, setDepartments] = useState([]);
   const [staffingRoles, setStaffingRoles] = useState([]);
   const [managersList, setManagersList] = useState([]);
+  const [employeePlans, setEmployeePlans] = useState([]);
+  const [activeRoadmapDetail, setActiveRoadmapDetail] = useState(null);
+  const [roadmapDrawerOpen, setRoadmapDrawerOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -200,6 +266,25 @@ export default function HrEmployeeProfilePage() {
     return data;
   }, [api, userId]);
 
+  const fetchRoadmapsForEmployee = useCallback(async () => {
+    if (!canOpenDirectory) return;
+    try {
+      const plansData = await api.get(`/hr/roadmaps?user_id=${encodeURIComponent(userId)}`);
+      const list = Array.isArray(plansData) ? plansData : [];
+      setEmployeePlans(list);
+      const activePlan = list.find((p) => p.status === 'active');
+      if (activePlan) {
+        const detail = await api.get(`/hr/roadmaps/${activePlan.id}`).catch(() => null);
+        setActiveRoadmapDetail(detail);
+      } else {
+        setActiveRoadmapDetail(null);
+      }
+    } catch {
+      setEmployeePlans([]);
+      setActiveRoadmapDetail(null);
+    }
+  }, [api, userId, canOpenDirectory]);
+
   useEffect(() => {
     if (user && !canOpenDirectory && !isSelfUser) return undefined;
     let active = true;
@@ -212,8 +297,9 @@ export default function HrEmployeeProfilePage() {
           api.get('/departments').catch(() => []),
           canOpenDirectory ? api.get('/hr/staffing-roles').catch(() => []) : Promise.resolve([]),
           canEdit ? api.get('/hr/employees').catch(() => []) : Promise.resolve([]),
+          canOpenDirectory ? api.get(`/hr/roadmaps?user_id=${encodeURIComponent(userId)}`).catch(() => []) : Promise.resolve([]),
         ];
-        const [profileData, deptsData, rolesData, empsData] = await Promise.all(requests);
+        const [profileData, deptsData, rolesData, empsData, plansData] = await Promise.all(requests);
         if (!active) return;
 
         setProfile(profileData);
@@ -221,6 +307,18 @@ export default function HrEmployeeProfilePage() {
         setDepartments(Array.isArray(deptsData) ? deptsData : []);
         setStaffingRoles(Array.isArray(rolesData) ? rolesData : []);
         setManagersList(Array.isArray(empsData) ? empsData : []);
+        const plansList = Array.isArray(plansData) ? plansData : [];
+        setEmployeePlans(plansList);
+        const activePlan = plansList.find((p) => p.status === 'active');
+        if (activePlan) {
+          api.get(`/hr/roadmaps/${activePlan.id}`).then((detail) => {
+            if (active) setActiveRoadmapDetail(detail);
+          }).catch(() => {
+            if (active) setActiveRoadmapDetail(null);
+          });
+        } else {
+          setActiveRoadmapDetail(null);
+        }
 
         const initialExpanded = {};
         (profileData.competencies || []).forEach((comp, idx) => {
@@ -622,8 +720,15 @@ export default function HrEmployeeProfilePage() {
     }));
   };
 
-  const backLinkTo = canOpenDirectory ? '/hr/employees' : '/profile';
-  const backLinkLabel = canOpenDirectory ? 'Сотрудники' : 'Профиль';
+  const backState = location.state;
+  const customBackTo =
+    typeof backState?.backTo === 'string' && backState.backTo.startsWith('/hr/')
+      ? backState.backTo
+      : null;
+  const backLinkTo = customBackTo || (canOpenDirectory ? '/hr/employees' : '/profile');
+  const backLinkLabel = customBackTo
+    ? (backState?.backLabel || 'Назад')
+    : (canOpenDirectory ? 'Сотрудники' : 'Профиль');
 
   if (loading) {
     return (
@@ -690,48 +795,33 @@ export default function HrEmployeeProfilePage() {
     );
   }
 
-  const metaParts = [
-    profile.staffing_role?.title || profile.position || null,
-    profile.department || null,
-    profile.email || null,
-    profile.manager_name ? `Руководитель: ${profile.manager_name}` : null,
-  ].filter(Boolean);
+  const roleCompetencies = (competencyStats.comps || []).filter((c) => c.is_required !== null);
+  const compChartItems = roleCompetencies.length > 0 ? roleCompetencies : competencyStats.comps;
+  const compChartReached = compChartItems.filter((c) => c.status === 'reached').length;
+  const compChartInProgress = compChartItems.filter((c) => c.status === 'in_progress').length;
+  const compChartNotStarted = compChartItems.length - compChartReached - compChartInProgress;
+  const compChartPct =
+    compChartItems.length > 0 ? Math.round((compChartReached / compChartItems.length) * 100) : null;
 
-  const reachedCount = profile.summary?.role_competencies_reached ?? 0;
-  const totalRoleComps = profile.summary?.role_competencies_total ?? 0;
-  const compReadinessPct =
-    totalRoleComps > 0 ? Math.round((reachedCount / totalRoleComps) * 100) : 0;
-  const readinessClass =
-    totalRoleComps > 0 && reachedCount === totalRoleComps
-      ? styles.badgeGreen
-      : reachedCount > 0
-        ? styles.badgeAmber
-        : styles.badgeNeutral;
+  const formalChartSegments = [
+    { key: 'matched', label: 'Выполнено', count: formalCheckStats.matched, color: 'var(--chart-done)' },
+    { key: 'missing', label: 'Нет данных', count: formalCheckStats.missing, color: 'var(--chart-progress)' },
+    { key: 'mismatch', label: 'Не подходит', count: formalCheckStats.mismatch, color: 'var(--chart-fail)' },
+  ];
+
+  const competencyChartSegments = [
+    { key: 'reached', label: 'Выполнено', count: compChartReached, color: 'var(--chart-done)' },
+    { key: 'in_progress', label: 'В процессе', count: compChartInProgress, color: 'var(--chart-progress)' },
+    { key: 'not_started', label: 'Не выполнено', count: compChartNotStarted, color: 'var(--chart-fail)' },
+  ];
 
   const tabCounts = {
     overview: null,
     competencies: profile.competencies?.length ?? 0,
     documents: profile.documents?.length ?? 0,
     moodle: profile.moodle_courses?.length ?? 0,
+    roadmap: employeePlans.length,
   };
-
-  const batteryBadgeClass =
-    formalCheckStats.total === 0
-      ? styles.badgeNeutral
-      : formalCheckStats.mismatch > 0
-        ? styles.badgeAmber
-        : formalCheckStats.matched === formalCheckStats.total
-          ? styles.badgeGreen
-          : styles.badgeNeutral;
-
-  const batteryBadgeLabel =
-    formalCheckStats.total === 0
-      ? 'Нет требований'
-      : formalCheckStats.matched === formalCheckStats.total
-        ? 'Полное соответствие'
-        : formalCheckStats.mismatch > 0
-          ? `Расхождений: ${formalCheckStats.mismatch}`
-          : 'Неполные данные';
 
   return (
     <div className={`${styles.page} ${styles.workspacePage}`}>
@@ -766,18 +856,10 @@ export default function HrEmployeeProfilePage() {
 
             <div className={styles.workspaceTitleCopy}>
               <h1 className={styles.workspaceTitle}>{profile.name}</h1>
-              {metaParts.length > 0 && (
-                <p className={styles.workspaceMeta}>{metaParts.join(' · ')}</p>
-              )}
             </div>
           </div>
 
           <div className={styles.workspaceActions}>
-            {totalRoleComps > 0 && (
-              <span className={`${styles.badge} ${readinessClass}`} style={{ height: '30px', padding: '0 10px', fontSize: '12px' }}>
-                Компетенции: {reachedCount} из {totalRoleComps}
-              </span>
-            )}
 
             {activeTab === 'overview' && canEdit && (
               <button
@@ -798,6 +880,17 @@ export default function HrEmployeeProfilePage() {
               >
                 <PlusIcon size={15} />
                 <span>Добавить документ</span>
+              </button>
+            )}
+
+            {activeTab === 'roadmap' && canEdit && (
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                onClick={() => setRoadmapDrawerOpen(true)}
+              >
+                <RouteIcon size={15} />
+                <span>Сформировать маршрут</span>
               </button>
             )}
           </div>
@@ -1020,153 +1113,120 @@ export default function HrEmployeeProfilePage() {
               </form>
             </section>
 
-            {/* Right: Соответствие требованиям роли в виде графика-батарейки */}
+            {/* Right: Соответствие требованиям роли (формальные требования + компетенции) */}
             <aside className={styles.profileBatteryPane} aria-label="Соответствие требованиям роли">
               <div className={styles.profilePaneBar}>
                 <span>Соответствие требованиям роли</span>
-                <span title={profile.staffing_role?.title || 'Роль не назначена'}>
-                  {profile.staffing_role?.title || 'Роль не назначена'}
-                </span>
+                <span>{profile.staffing_role?.title || 'Роль не назначена'}</span>
               </div>
 
-              <div className={styles.batterySection}>
-                <div className={styles.batteryTopRow}>
-                  <div className={styles.batteryScoreWrap}>
-                    <span className={styles.batteryPercent}>
-                      {formalCheckStats.pct !== null ? `${formalCheckStats.pct}%` : '—'}
-                    </span>
-                    <span className={styles.batteryCaption}>
-                      {formalCheckStats.total > 0
-                        ? `${formalCheckStats.matched} из ${formalCheckStats.total} ${pluralizeRu(
-                            formalCheckStats.total,
-                            'требования',
-                            'требований',
-                            'требований',
-                          )}`
-                        : 'Формальные требования не заданы'}
-                    </span>
-                  </div>
-                  <span className={`${styles.badge} ${batteryBadgeClass}`}>
-                    {batteryBadgeLabel}
-                  </span>
+              <div className={styles.profileRightScroll}>
+                <div className={styles.readinessBlockSection}>
+                  <ProfileReadinessChart
+                    title="Формальные требования"
+                    percent={formalCheckStats.pct}
+                    segments={formalChartSegments}
+                  />
+
+                  {formalCheckStats.total === 0 ? (
+                    <p className={styles.readinessBlockEmpty}>
+                      {profile.staffing_role_id
+                        ? 'Для назначенной должности не указаны формальные требования.'
+                        : 'Назначьте штатную роль слева, чтобы рассчитать соответствие.'}
+                    </p>
+                  ) : (
+                    <div className={styles.readinessItemsList}>
+                      {formalCheckStats.checks.map((item) => {
+                        const statusLabel = FORMAL_CHECK_STATUS_LABELS[item.status] || item.status;
+                        const glyphState =
+                          item.status === 'matched'
+                            ? 'done'
+                            : item.status === 'mismatch'
+                              ? 'fail'
+                              : 'progress';
+                        return (
+                          <div key={item.key} className={styles.readinessItemRow}>
+                            <ReadinessItemIcon state={glyphState} label={statusLabel} />
+                            <div className={styles.checkInlineText}>
+                              <strong className={styles.checkInlineLabel}>{item.label}:</strong>{' '}
+                              <span>{item.actual}</span>
+                              <span className={styles.checkInlineReq}>, требуется: {item.required}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Battery Graphic */}
-                <div
-                  className={styles.batteryChartWrap}
-                  role="img"
-                  aria-label={
-                    formalCheckStats.total > 0
-                      ? `Соответствие требованиям: ${formalCheckStats.pct}%, совпадает ${formalCheckStats.matched}, расхождений ${formalCheckStats.mismatch}, нет данных ${formalCheckStats.missing}`
-                      : 'Формальные требования роли отсутствуют'
-                  }
-                >
-                  <div className={styles.batteryBody}>
-                    {formalCheckStats.total === 0 ? (
-                      <div className={styles.batterySegEmpty} />
-                    ) : (
-                      <>
-                        {formalCheckStats.matched > 0 && (
-                          <div
-                            className={`${styles.batterySeg} ${styles.batterySegMatched}`}
-                            style={{ width: `${(formalCheckStats.matched / formalCheckStats.total) * 100}%` }}
-                            title={`Соответствует: ${formalCheckStats.matched}`}
-                          />
-                        )}
-                        {formalCheckStats.mismatch > 0 && (
-                          <div
-                            className={`${styles.batterySeg} ${styles.batterySegMismatch}`}
-                            style={{ width: `${(formalCheckStats.mismatch / formalCheckStats.total) * 100}%` }}
-                            title={`Расхождение: ${formalCheckStats.mismatch}`}
-                          />
-                        )}
-                        {formalCheckStats.missing > 0 && (
-                          <div
-                            className={`${styles.batterySeg} ${styles.batterySegMissing}`}
-                            style={{ width: `${(formalCheckStats.missing / formalCheckStats.total) * 100}%` }}
-                            title={`Нет данных: ${formalCheckStats.missing}`}
-                          />
-                        )}
-                      </>
-                    )}
-                  </div>
-                  <div className={styles.batteryCap} aria-hidden="true" />
+                <div className={styles.readinessBlockSection}>
+                  <ProfileReadinessChart
+                    title="Соответствие компетенциям"
+                    percent={compChartPct}
+                    segments={competencyChartSegments}
+                    action={
+                      compChartItems.length > 0 ? (
+                        <button
+                          type="button"
+                          className={styles.readinessChartLink}
+                          onClick={() => setActiveTab('competencies')}
+                        >
+                          Подробнее
+                        </button>
+                      ) : null
+                    }
+                  />
+
+                  {compChartItems.length === 0 ? (
+                    <p className={styles.readinessBlockEmpty}>
+                      {profile.staffing_role_id
+                        ? 'К назначенной должности пока не привязаны компетенции.'
+                        : 'Назначьте штатную роль, чтобы увидеть список компетенций.'}
+                    </p>
+                  ) : (
+                    <div className={styles.readinessItemsList}>
+                      {compChartItems.map((comp) => {
+                        const statusLabel = COMPETENCY_STATUS_LABELS[comp.status] || comp.status;
+                        const glyphState =
+                          comp.status === 'reached'
+                            ? 'done'
+                            : comp.status === 'in_progress'
+                              ? 'progress'
+                              : 'fail';
+                        const compTitle = formatCompetencyTitle(comp.name, comp.grade_label);
+                        return (
+                          <button
+                            key={comp.competency_id}
+                            type="button"
+                            className={`${styles.readinessItemRow} ${styles.readinessItemBtn}`}
+                            onClick={() => {
+                              setExpandedComps((prev) => ({ ...prev, [comp.competency_id]: true }));
+                              setActiveTab('competencies');
+                            }}
+                          >
+                            <ReadinessItemIcon state={glyphState} label={statusLabel} />
+                            <span className={styles.readinessCompName}>
+                              {compTitle}
+                              {comp.is_required === true && (
+                                <span
+                                  className={styles.requiredStar}
+                                  aria-label="Обязательная компетенция"
+                                >
+                                  *
+                                </span>
+                              )}
+                            </span>
+                            {comp.status === 'in_progress' && comp.progress_percent > 0 && (
+                              <span className={`${styles.readinessCompPct} ${styles.tabular}`}>
+                                {Math.round(comp.progress_percent)}%
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-
-                {formalCheckStats.total > 0 && (
-                  <div className={styles.batteryLegend}>
-                    <span className={styles.batteryLegendItem}>
-                      <span className={`${styles.staffingDot} ${styles.dotGreen}`} />
-                      <span>Соответствует: {formalCheckStats.matched}</span>
-                    </span>
-                    <span className={styles.batteryLegendItem}>
-                      <span className={`${styles.staffingDot} ${styles.dotAmber}`} />
-                      <span>Расхождение: {formalCheckStats.mismatch}</span>
-                    </span>
-                    <span className={styles.batteryLegendItem}>
-                      <span className={`${styles.staffingDot} ${styles.dotNeutral}`} />
-                      <span>Нет данных: {formalCheckStats.missing}</span>
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className={styles.profileChecksWrap}>
-                {formalCheckStats.total === 0 ? (
-                  <p className={styles.inspectorEmptyText} style={{ paddingTop: '14px' }}>
-                    {profile.staffing_role_id
-                      ? 'Для назначенной штатной должности не указаны формальные требования (стаж, возраст, образование, пол).'
-                      : 'Назначьте штатную роль в кадровых данных слева, чтобы рассчитать соответствие требованиям.'}
-                  </p>
-                ) : (
-                  formalCheckStats.checks.map((item) => {
-                    const statusLabel = FORMAL_CHECK_STATUS_LABELS[item.status] || item.status;
-                    const circleClass =
-                      item.status === 'matched'
-                        ? styles.checkCircleFilled
-                        : item.status === 'mismatch'
-                          ? styles.checkCircleMismatch
-                          : styles.checkCircleEmpty;
-                    return (
-                      <div key={item.key} className={styles.profileCheckRow}>
-                        <div className={styles.checkInlineText}>
-                          <strong className={styles.checkInlineLabel}>{item.label}:</strong>{' '}
-                          <span>{item.actual}</span>
-                          <span className={styles.checkInlineReq}>, требуется: {item.required}</span>
-                        </div>
-                        <span
-                          className={`${styles.checkCircle} ${circleClass}`}
-                          title={statusLabel}
-                          role="img"
-                          aria-label={statusLabel}
-                        />
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              <div className={styles.profileReadinessBridge}>
-                <div className={styles.profileReadinessCopy}>
-                  <strong>
-                    Компетенции роли: {reachedCount} из {totalRoleComps}
-                  </strong>
-                  <div className={styles.progressTrack} style={{ width: '100%', marginTop: 0 }}>
-                    <div
-                      className={`${styles.progressFill} ${
-                        totalRoleComps > 0 && reachedCount === totalRoleComps ? styles.progressFillDone : ''
-                      }`}
-                      style={{ width: `${compReadinessPct}%` }}
-                    />
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
-                  onClick={() => setActiveTab('competencies')}
-                >
-                  К компетенциям
-                </button>
               </div>
             </aside>
           </div>
@@ -1448,68 +1508,10 @@ export default function HrEmployeeProfilePage() {
         {/* ================= TAB 3: ДОКУМЕНТЫ ================= */}
         {activeTab === 'documents' && (
           <section className={styles.profileTabPane} aria-label="Документы сотрудника">
-            {canEdit && (
-              <div
-                className={`${styles.docUploadStrip} ${
-                  stripDragging ? styles.docUploadStripDragging : ''
-                }`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setStripDragging(true);
-                }}
-                onDragLeave={() => setStripDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setStripDragging(false);
-                  const dropped = e.dataTransfer?.files?.[0];
-                  if (dropped) openAddDocDrawer(dropped);
-                }}
-              >
-                <div className={styles.docUploadHint}>
-                  <UploadIcon size={17} />
-                  <span>
-                    Перетащите файл документа сюда или выберите с компьютера
-                    <small>PDF, изображения, DOCX, XLSX · до 15 МБ</small>
-                  </span>
-                </div>
-
-                <div>
-                  <input
-                    ref={quickUploadInputRef}
-                    type="file"
-                    hidden
-                    onChange={(e) => {
-                      const picked = e.target.files?.[0];
-                      e.target.value = '';
-                      if (picked) openAddDocDrawer(picked);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
-                    onClick={() => quickUploadInputRef.current?.click()}
-                  >
-                    <UploadIcon size={14} />
-                    <span>Загрузить файл</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
             <div className={styles.profileTabScroll}>
               {!profile.documents || profile.documents.length === 0 ? (
                 <div className={styles.emptyState}>
                   <p className={styles.emptyText}>Документы пока не добавлены.</p>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      onClick={() => openAddDocDrawer(null)}
-                    >
-                      <PlusIcon size={15} />
-                      <span>Добавить документ</span>
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div className={styles.tableScroll}>
@@ -1585,9 +1587,7 @@ export default function HrEmployeeProfilePage() {
                               )}
                             </td>
                             <td>
-                              <span className={`${styles.badge} ${getDocStatusBadgeClass(doc.effective_status)}`}>
-                                {DOC_STATUS_LABELS[doc.effective_status] || doc.effective_status}
-                              </span>
+                              <DocStatusGlyph status={doc.effective_status} />
                             </td>
                             <td>
                               <div className={styles.actionsCell}>
@@ -1642,6 +1642,60 @@ export default function HrEmployeeProfilePage() {
                       })}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {canEdit && (
+                <div className={styles.docUploadCardWrap}>
+                  <div
+                    className={`${styles.docUploadCard} ${
+                      stripDragging ? styles.docUploadCardDragging : ''
+                    }`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setStripDragging(true);
+                    }}
+                    onDragLeave={() => setStripDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setStripDragging(false);
+                      const dropped = e.dataTransfer?.files?.[0];
+                      if (dropped) openAddDocDrawer(dropped);
+                    }}
+                  >
+                    <div className={styles.docUploadHint}>
+                      <UploadIcon size={18} />
+                      <div className={styles.docUploadTextStack}>
+                        <span className={styles.docUploadTitle}>
+                          Перетащите файл документа сюда или выберите с компьютера
+                        </span>
+                        <span className={styles.docUploadSub}>
+                          PDF, изображения, DOCX, XLSX · до 15 МБ
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <input
+                        ref={quickUploadInputRef}
+                        type="file"
+                        hidden
+                        onChange={(e) => {
+                          const picked = e.target.files?.[0];
+                          e.target.value = '';
+                          if (picked) openAddDocDrawer(picked);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+                        onClick={() => quickUploadInputRef.current?.click()}
+                      >
+                        <UploadIcon size={14} />
+                        <span>Загрузить файл</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1707,7 +1761,9 @@ export default function HrEmployeeProfilePage() {
                             </td>
                             <td>
                               <span
-                                className={`${styles.badge} ${isDone ? styles.badgeGreen : styles.badgeAmber}`}
+                                className={`${styles.moodleStatusText} ${
+                                  isDone ? styles.moodleStatusDone : styles.moodleStatusProgress
+                                }`}
                               >
                                 {MOODLE_STATUS_LABELS[course.status] || course.status || 'Назначен'}
                               </span>
@@ -1741,7 +1797,102 @@ export default function HrEmployeeProfilePage() {
             </div>
           </section>
         )}
+
+        {/* ================= TAB 5: КАРТА РАЗВИТИЯ ================= */}
+        {activeTab === 'roadmap' && (
+          <section className={styles.profileTabPane} aria-label="Карта развития сотрудника">
+            <div className={styles.profileTabScroll}>
+              {activeRoadmapDetail ? (
+                <>
+                  <div className={styles.roadmapSummaryStrip}>
+                    <div className={styles.roadmapSummaryMain}>
+                      <strong>{activeRoadmapDetail.title}</strong>
+                      <span className={styles.tabular}>
+                        Выполнено {activeRoadmapDetail.completed_items} из {activeRoadmapDetail.total_items} ({activeRoadmapDetail.progress_percent}%)
+                      </span>
+                      <span className={styles.tabular}>
+                        Срок: {formatDateRangeRu(activeRoadmapDetail.start_date, activeRoadmapDetail.target_date)}
+                      </span>
+                    </div>
+                    <Link
+                      to={`/hr/roadmaps/${activeRoadmapDetail.id}`}
+                      className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+                    >
+                      Открыть полностью
+                    </Link>
+                  </div>
+                  <RoadmapTimeline plan={activeRoadmapDetail} mode="employee" />
+                </>
+              ) : (
+                <div className={styles.emptyState}>
+                  <p className={styles.emptyText}>
+                    Активной карты развития у сотрудника сейчас нет.
+                  </p>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      onClick={() => setRoadmapDrawerOpen(true)}
+                    >
+                      <RouteIcon size={15} />
+                      <span>Сформировать маршрут</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {employeePlans.filter((p) => p.id !== activeRoadmapDetail?.id).length > 0 && (
+                <div className={styles.roadmapHistorySection}>
+                  <div className={styles.roadmapPhaseBar}>
+                    <h2 className={styles.roadmapPhaseTitle}>Черновики и история маршрутов</h2>
+                  </div>
+                  <div className={styles.roadmapHistoryList}>
+                    {employeePlans
+                      .filter((p) => p.id !== activeRoadmapDetail?.id)
+                      .map((p) => (
+                        <Link
+                          key={p.id}
+                          to={`/hr/roadmaps/${p.id}`}
+                          className={styles.roadmapHistoryLinkRow}
+                        >
+                          <div className={styles.roadmapHistoryTitleWrap}>
+                            <strong>{p.title}</strong>
+                            <span className={styles.tabular}>
+                              {p.target_role_title} · {formatDateRangeRu(p.start_date, p.target_date)} ·{' '}
+                              {p.completed_items}/{p.total_items} шагов
+                            </span>
+                          </div>
+                          <span
+                            className={`${styles.badge} ${
+                              p.status === 'completed'
+                                ? styles.badgeGreen
+                                : p.status === 'active'
+                                  ? styles.badgeAmber
+                                  : styles.badgeNeutral
+                            }`}
+                          >
+                            {ROADMAP_STATUS_LABELS[p.status] || p.status}
+                          </span>
+                        </Link>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
       </div>
+
+      <CreateRoadmapDrawer
+        open={roadmapDrawerOpen}
+        onClose={() => setRoadmapDrawerOpen(false)}
+        employees={[{ id: profile.id, name: profile.name, department: profile.department }]}
+        staffingRoles={staffingRoles}
+        defaultUserId={profile.id}
+        defaultRoleId={profile.staffing_role_id}
+        lockEmployee
+        onCreated={fetchRoadmapsForEmployee}
+      />
 
       {/* Add / Edit Document Drawer with File Upload */}
       {docDrawerOpen && (

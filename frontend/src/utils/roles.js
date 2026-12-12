@@ -29,12 +29,13 @@ export const getNavMenuKeysForRole = (role) => {
   if (role === 'admin') return ['admin', 'hr', 'manager', 'leaderboards', 'statistics', 'assistant'];
   if (role === 'hr') return ['hr', 'statistics', 'assistant', 'leaderboards'];
   if (role === 'manager') return ['manager', 'hr', 'leaderboards', 'statistics', 'assistant'];
-  return ['home', 'leaderboards', 'statistics'];
+  return ['home', 'roadmap', 'leaderboards', 'statistics'];
 };
 
 export const canAccessRoute = (role, pathname) => {
   if (!role) return false;
   if (pathname === '/') return role === 'user';
+  if (pathname === '/roadmap' || pathname.startsWith('/roadmap/')) return role === 'user';
   if (pathname === '/admin' || pathname.startsWith('/admin/')) return role === 'admin';
   if (pathname === '/hr' || pathname.startsWith('/hr/')) return hasHrWorkspaceAccess(role);
   if (pathname === '/manager' || pathname.startsWith('/manager/')) return hasCompetitionsManagementAccess(role);

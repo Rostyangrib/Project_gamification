@@ -4,13 +4,14 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import {
   AssistantIcon, BrandMark, BriefcaseIcon, ChartIcon, CloseIcon, HomeIcon, LeaderboardIcon,
-  LogOutIcon, MenuIcon, MoonIcon, SettingsIcon, SunIcon, TrophyIcon,
+  LogOutIcon, MenuIcon, MoonIcon, RouteIcon, SettingsIcon, SunIcon, TrophyIcon,
 } from './DashboardIcons.jsx';
 import { getDefaultRouteForRole, getNavMenuKeysForRole, getRoleLabel } from '../utils/roles.js';
 import styles from '../styles/Sidebar.module.css';
 
 const NAV_CATALOG = {
   home: { to: '/', label: 'Главная', icon: HomeIcon },
+  roadmap: { to: '/roadmap', label: 'Карта развития', icon: RouteIcon },
   admin: { to: '/admin', label: 'Администрирование', icon: SettingsIcon },
   hr: { to: '/hr', label: 'Кадры и роли', icon: BriefcaseIcon },
   manager: { to: '/manager', label: 'Соревнования', icon: TrophyIcon },

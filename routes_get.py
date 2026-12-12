@@ -265,6 +265,23 @@ def get_tasks(current_user: dict = Depends(get_current_user), db: Session = Depe
     )
 
 
+@router.get("/tasks/{task_id}", response_model=TaskResponse)
+def get_task_by_id(
+    task_id: int,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Возвращает задачу по ID: владельцу, администратору, HR или руководителю."""
+    task = db.query(Task).options(joinedload(Task.tags)).filter(Task.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Задание не найдено")
+
+    actor = current_user["user"]
+    if actor.role not in ("admin", "hr", "manager") and task.user_id != actor.id:
+        raise HTTPException(status_code=403, detail="Нет доступа к этому заданию")
+    return task
+
+
 @router.get("/manager/competitions/{competition_id}/tasks", response_model=List[TaskResponse])
 def get_competition_tasks_for_manager(
     competition_id: int,

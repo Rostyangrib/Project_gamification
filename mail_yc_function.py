@@ -88,3 +88,54 @@ def send_task_assigned_email(to_email: str, title: str, due_str: str, status_nam
         invoke_mail_function(to_email=to_email, subject=subject, message=body)
     except Exception as e:
         logger.warning("mail[task]: сбой отправки уведомления: %s", e)
+
+
+def schedule_roadmap_activated_email(
+    to_email: str,
+    employee_name: str,
+    role_title: str,
+    items_count: int,
+    target_date_str: str,
+    is_manager: bool = False,
+) -> None:
+    """Неблокирующее уведомление о запуске карты развития сотруднику или руководителю."""
+    if not to_email or not str(to_email).strip():
+        return
+    threading.Thread(
+        target=send_roadmap_activated_email,
+        args=(to_email, employee_name, role_title, items_count, target_date_str, is_manager),
+        daemon=True,
+    ).start()
+
+
+def send_roadmap_activated_email(
+    to_email: str,
+    employee_name: str,
+    role_title: str,
+    items_count: int,
+    target_date_str: str,
+    is_manager: bool = False,
+) -> None:
+    """Синхронная отправка уведомления о запуске карты развития; без URL не падает."""
+    if not (os.getenv("YC_MAIL_FUNCTION_URL") or "").strip():
+        logger.debug("mail[roadmap]: пропуск — YC_MAIL_FUNCTION_URL не задан")
+        return
+    if is_manager:
+        subject = f"Запущена карта развития: {employee_name} ({role_title})"
+        body = (
+            f"Для сотрудника {employee_name} запущена карта развития на должность «{role_title}».\n"
+            f"Количество шагов: {items_count}\n"
+            f"Плановый срок завершения: {target_date_str}"
+        )
+    else:
+        subject = f"Вам назначена карта развития: {role_title}"
+        body = (
+            f"Здравствуйте, {employee_name}!\n"
+            f"Для вас запущена карта развития на должность «{role_title}».\n"
+            f"Количество шагов: {items_count}\n"
+            f"Плановый срок завершения: {target_date_str}"
+        )
+    try:
+        invoke_mail_function(to_email=to_email, subject=subject, message=body)
+    except Exception as e:
+        logger.warning("mail[roadmap]: сбой отправки уведомления: %s", e)

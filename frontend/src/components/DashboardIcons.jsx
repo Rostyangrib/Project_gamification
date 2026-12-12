@@ -46,6 +46,40 @@ export const UploadIcon = (props) => <Icon {...props}><path d="M12 15V3m0 0 4 4m
 export const DownloadIcon = (props) => <Icon {...props}><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></Icon>;
 export const PaperclipIcon = (props) => <Icon {...props}><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></Icon>;
 
+export const CompareIcon = (props) => (
+  <Icon {...props}>
+    <rect x="3" y="4" width="7" height="16" rx="1.5" />
+    <rect x="14" y="4" width="7" height="16" rx="1.5" />
+    <path d="M6.5 9h.01M6.5 13h.01M17.5 9h.01M17.5 13h.01" />
+  </Icon>
+);
+
+export const RouteIcon = (props) => (
+  <Icon {...props}>
+    <circle cx="6" cy="18" r="2.5" />
+    <circle cx="18" cy="6" r="2.5" />
+    <path d="M8.5 18H13a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h4.5" />
+  </Icon>
+);
+
+export const PlayIcon = (props) => (
+  <Icon {...props}>
+    <polygon points="6 4 20 12 6 20 6 4" />
+  </Icon>
+);
+
+export const GanttIcon = (props) => (
+  <Icon {...props}>
+    <path d="M4 6h8M8 12h10M11 18h9M4 4v16" />
+  </Icon>
+);
+
+export const ListIcon = (props) => (
+  <Icon {...props}>
+    <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
+  </Icon>
+);
+
 export const BrandMark = ({ className = '' }) => (
   <svg className={className} width="58" height="58" viewBox="0 0 64 64" aria-label="Геймификация" role="img">
     <g fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">

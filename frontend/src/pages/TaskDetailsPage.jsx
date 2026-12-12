@@ -24,10 +24,9 @@ export default function TaskDetailsPage() {
     setLoading(true);
     setError('');
     setTask(null);
-    Promise.all([api.get('/tasks'), api.get('/task-statuses')])
-      .then(([tasks, taskStatuses]) => {
+    Promise.all([api.get(`/tasks/${taskId}`), api.get('/task-statuses')])
+      .then(([found, taskStatuses]) => {
         if (!active) return;
-        const found = (tasks || []).find((item) => String(item.id) === String(taskId));
         if (!found) throw new Error('Задание не найдено или недоступно');
         setTask(found);
         setStatuses(taskStatuses || []);

@@ -367,6 +367,9 @@ def confirm_task_completion(
             reviewed_at=datetime.utcnow(),
         )
     )
+    from hr_roadmap_service import sync_roadmap_on_task_completed
+
+    sync_roadmap_on_task_completed(db, task, current_user["user"].id)
     db.commit()
     db.refresh(task)
     return task

@@ -43,6 +43,25 @@ ABAC/Moodle API (`backend/app`) подключены к тому же объек
 
 Файл `nginx.conf` содержит пример обратного прокси для веб-приложения, Grafana и отдельной установки Moodle. Для просмотра логов используйте `./compose.sh logs -f`, для остановки — `./compose.sh down`.
 
+## Разработка в Docker с автоматическим обновлением
+
+Для уже запущенного проекта используйте Docker Compose 2.24.4+ и выполните в PowerShell из корня репозитория
+
+```powershell
+docker compose -p game-industry --env-file shared/.env -f compose.production.yml -f compose.dev.yml up -d --build --no-deps web frontend-dev
+```
+
+Откройте [localhost:8080](http://localhost:8080/hr/staffing). Если вкладка уже открыта, один раз обновите её. Vite применяет изменения в `frontend/src` в браузере и передаёт запросы API в `web`. Uvicorn перезапускает приложение при сохранении подключённых Python-файлов. После перезапуска повторите запрос или обновите страницу, чтобы получить новые данные.
+
+Каталоги `frontend/src`, `frontend/public` и `backend/app` подключены целиком. Новый Python-модуль в корне добавьте в `web.volumes` файла `compose.dev.yml`. После изменения зависимостей или списка подключённых файлов повторите команду запуска. При обычном редактировании исходников пересборка не нужна. Контейнеры используют текущую базу данных проекта.
+
+Чтобы вернуть обычную сборку на тот же порт, остановите Vite и пересоздайте только веб-сервис
+
+```powershell
+docker compose -p game-industry --env-file shared/.env -f compose.production.yml -f compose.dev.yml stop frontend-dev
+docker compose -p game-industry --env-file shared/.env -f compose.production.yml up -d --build --no-deps web
+```
+
 ## Общая база данных и авторизация
 
 При старте с `INIT_DB=true` контейнер `web` создаёт и обновляет схему. За основу взята схема платформы геймификации, дополненная таблицами ABAC/MCP (`policies`, `audit_logs`, `external_services`) и HR-аналитики.

@@ -247,7 +247,11 @@ export default function UserDashboard() {
   }, [selectedCompetitionId]);
 
   const competition = competitions.find((item) => Number(item.id) === Number(selectedCompetitionId)) || null;
-  const competitionTasks = useMemo(() => filterCompetitionTasks(tasks, selectedCompetitionId), [tasks, selectedCompetitionId]);
+  const competitionTasks = useMemo(() => {
+    const compTasks = filterCompetitionTasks(tasks, selectedCompetitionId);
+    const personalTasks = (tasks || []).filter((task) => task.competition_id == null);
+    return [...compTasks, ...personalTasks];
+  }, [tasks, selectedCompetitionId]);
   const statusMap = useMemo(() => new Map(statuses.map((status) => [String(status.id), status])), [statuses]);
   const filteredTasks = useMemo(() => competitionTasks.filter((task) => filter === 'all' || String(task.status_id) === filter), [competitionTasks, filter]);
   const tasksByDate = useMemo(() => filteredTasks.reduce((result, task) => {
@@ -273,7 +277,7 @@ export default function UserDashboard() {
     setCompletingTaskId(taskToComplete.id);
     setPanelError('');
     try {
-      if (competition?.start_date) {
+      if (taskToComplete.competition_id != null && competition?.start_date) {
         const startDate = new Date(competition.start_date);
         if (new Date() < startDate) {
           const formattedDate = new Intl.DateTimeFormat('ru-RU', {
