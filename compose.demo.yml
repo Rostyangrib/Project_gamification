@@ -1,0 +1,43 @@
+name: game-industry-demo
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: game_industry_demo
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "demo", "-d", "game_industry_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - demo_pgdata:/var/lib/postgresql/data
+
+  web:
+    build: .
+    command: ["python", "-m", "demo.restore"]
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: game_industry_demo
+      DB_USER: demo
+      DB_PASSWORD: demo
+      INIT_DB: "false"
+      TASK_CREATION_MODE: direct
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8081}:8000"
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://127.0.0.1:8000/api/health').raise_for_status()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - demo_uploads:/app/backend_data
+
+volumes:
+  demo_pgdata:
+  demo_uploads:
