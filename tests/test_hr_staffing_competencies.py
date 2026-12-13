@@ -2,6 +2,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from auth import get_password_hash
 from database import (
+    Competency,
+    CompetencyCriterion,
     Department,
     EmployeeCriterionRecord,
     MoodleCourseCache,
@@ -433,6 +435,43 @@ def test_competency_rules_moodle_documents_and_record_preservation(client, seede
     # Удаление HR-верификатора и сотрудника проходит без FK-ошибок
     assert client.delete(f"/admin/users/{hr.id}", headers=auth_headers(admin)).status_code == 204
     assert client.delete(f"/admin/users/{employee.id}", headers=auth_headers(admin)).status_code == 204
+
+
+def test_employee_profile_includes_moodle_competencies_outside_staffing_role(client, seeded_db):
+    db = seeded_db["db"]
+    employee = seeded_db["employee"]
+    competencies = []
+    for course_id, course_status, progress in [
+        (801, "completed", 100),
+        (802, "in_progress", 35),
+        (803, "enrolled", 0),
+    ]:
+        course_name = f"Курс {course_id}"
+        db.add(MoodleCourseCache(id=course_id, fullname=course_name, shortname=f"C{course_id}"))
+        db.flush()
+        comp = Competency(
+            name=f"Компетенция {course_id}",
+            rule_mode="all_required",
+            criteria=[CompetencyCriterion(
+                criterion_type="moodle_course", title=course_name, moodle_course_id=course_id,
+            )],
+        )
+        competencies.append(comp)
+        db.add_all([comp, MoodleEnrollment(
+            user_id=employee.id, course_id=course_id, status=course_status, progress=progress,
+        )])
+    db.commit()
+
+    response = client.get(f"/hr/employees/{employee.id}/profile", headers=auth_headers(employee))
+
+    assert response.status_code == 200
+    result = {comp["competency_id"]: comp for comp in response.json()["competencies"]}
+    assert result[competencies[0].id]["status"] == "reached"
+    assert result[competencies[0].id]["is_required"] is None
+    assert result[competencies[1].id]["status"] == "in_progress"
+    assert result[competencies[1].id]["criteria"][0]["effective_source"] == "moodle"
+    assert competencies[2].id not in result
+    assert response.json()["summary"]["role_competencies_total"] == 0
 
 
 def test_employee_document_file_upload_download_and_delete(client, seeded_db, tmp_path, monkeypatch):

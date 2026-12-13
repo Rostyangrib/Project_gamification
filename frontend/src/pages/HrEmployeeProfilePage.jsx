@@ -5,13 +5,10 @@ import { API_BASE_URL, useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
   ArrowLeftIcon,
-  BookIcon,
   CheckIcon,
-  ChecklistIcon,
   ChevronIcon,
   ClockIcon,
   CloseIcon,
-  DocumentIcon,
   DownloadIcon,
   EditIcon,
   PaperclipIcon,
@@ -21,6 +18,7 @@ import {
   UploadIcon,
 } from '../components/DashboardIcons.jsx';
 import CreateRoadmapDrawer from '../components/hr/CreateRoadmapDrawer.jsx';
+import EmployeeCompetencyDetails from '../components/hr/EmployeeCompetencyDetails.jsx';
 import ProfileReadinessChart from '../components/hr/ProfileReadinessChart.jsx';
 import RoadmapTimeline from '../components/hr/RoadmapTimeline.jsx';
 import ConfirmDialog from '../mcp/components/ConfirmDialog.tsx';
@@ -32,7 +30,6 @@ import {
 import {
   calculateAgeFromIso,
   COMPETENCY_STATUS_LABELS,
-  CRITERION_STATUS_LABELS,
   DOC_STATUS_LABELS,
   DOC_TYPE_LABELS,
   FORMAL_CHECK_STATUS_LABELS,
@@ -43,13 +40,6 @@ import {
 } from '../utils/hrCompetencies.js';
 import { ROADMAP_STATUS_LABELS, formatDateRangeRu } from '../utils/hrRoadmaps.js';
 import styles from '../styles/HrWorkspace.module.css';
-
-const CRITERION_ICONS = {
-  moodle_course: BookIcon,
-  project_task: ChecklistIcon,
-  experience: ClockIcon,
-  document: DocumentIcon,
-};
 
 const MOODLE_STATUS_LABELS = {
   completed: 'Завершён',
@@ -238,7 +228,11 @@ export default function HrEmployeeProfilePage() {
   const [loadError, setLoadError] = useState(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [updatingCriterionId, setUpdatingCriterionId] = useState(null);
-  const [expandedComps, setExpandedComps] = useState({});
+  const [activeCompetencyId, setActiveCompetencyId] = useState(null);
+  const [gapCompetencyId, setGapCompetencyId] = useState(null);
+  const [competencyColumns, setCompetencyColumns] = useState(1);
+  const competencyGridRef = useRef(null);
+  const competencyDialogRef = useRef(null);
 
   const [docDrawerOpen, setDocDrawerOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
@@ -320,11 +314,8 @@ export default function HrEmployeeProfilePage() {
           setActiveRoadmapDetail(null);
         }
 
-        const initialExpanded = {};
-        (profileData.competencies || []).forEach((comp, idx) => {
-          initialExpanded[comp.competency_id] = idx < 4;
-        });
-        setExpandedComps(initialExpanded);
+        setActiveCompetencyId(null);
+        setGapCompetencyId(null);
       } catch (error) {
         if (!active) return;
         setLoadError(error?.message || 'Не удалось загрузить профиль сотрудника');
@@ -387,14 +378,31 @@ export default function HrEmployeeProfilePage() {
     return { checks, total, matched, mismatch, missing, pct };
   }, [profile?.formal_checks]);
 
-  const competencyStats = useMemo(() => {
-    const comps = Array.isArray(profile?.competencies) ? profile.competencies : [];
-    const reached = comps.filter((c) => c.status === 'reached').length;
-    const inProgress = comps.filter((c) => c.status === 'in_progress').length;
-    const missing = comps.length - reached - inProgress;
-    const allOpen = comps.length > 0 && comps.every((c) => Boolean(expandedComps[c.competency_id]));
-    return { comps, reached, inProgress, missing, allOpen };
-  }, [profile?.competencies, expandedComps]);
+  const evaluatedCompetencies = profile?.competencies || [];
+  const employeeCompetencies = evaluatedCompetencies.filter(
+    (comp) => comp.status === 'reached' || comp.status === 'in_progress',
+  );
+  const activeCompetencyIndex = employeeCompetencies.findIndex((comp) => comp.competency_id === activeCompetencyId);
+  const activeCompetencyRowEnd = Math.min(
+    (Math.floor(activeCompetencyIndex / competencyColumns) + 1) * competencyColumns,
+    employeeCompetencies.length,
+  ) - 1;
+  const gapCompetency = evaluatedCompetencies.find((comp) => comp.competency_id === gapCompetencyId);
+
+  useEffect(() => {
+    const grid = competencyGridRef.current;
+    if (!grid) return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      setCompetencyColumns(Math.max(1, Math.min(4, Math.floor(entry.contentRect.width / 235))));
+    });
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [activeTab, employeeCompetencies.length, loading]);
+
+  useEffect(() => {
+    const dialog = competencyDialogRef.current;
+    if (gapCompetencyId !== null && dialog && !dialog.open) dialog.showModal();
+  }, [gapCompetencyId]);
 
   const moodleStats = useMemo(() => {
     const courses = Array.isArray(profile?.moodle_courses) ? profile.moodle_courses : [];
@@ -574,13 +582,6 @@ export default function HrEmployeeProfilePage() {
       const updated = await api.put(`/hr/employees/${userId}/profile`, payload);
       setProfile(updated);
       setProfileForm(profileToForm(updated));
-      setExpandedComps((prev) => {
-        const next = { ...prev };
-        (updated.competencies || []).forEach((comp) => {
-          if (next[comp.competency_id] === undefined) next[comp.competency_id] = true;
-        });
-        return next;
-      });
       toast.success('Кадровые данные сохранены');
     } catch (error) {
       toast.error(error?.message || 'Не удалось сохранить данные профиля');
@@ -693,19 +694,6 @@ export default function HrEmployeeProfilePage() {
     }
   };
 
-  const toggleComp = (compId) => {
-    setExpandedComps((prev) => ({ ...prev, [compId]: !prev[compId] }));
-  };
-
-  const toggleAllComps = () => {
-    const nextState = !competencyStats.allOpen;
-    const map = {};
-    competencyStats.comps.forEach((c) => {
-      map[c.competency_id] = nextState;
-    });
-    setExpandedComps(map);
-  };
-
   const handlePickFileForDrawer = (file) => {
     if (!file) return;
     if (file.size > MAX_FILE_BYTES) {
@@ -795,8 +783,7 @@ export default function HrEmployeeProfilePage() {
     );
   }
 
-  const roleCompetencies = (competencyStats.comps || []).filter((c) => c.is_required !== null);
-  const compChartItems = roleCompetencies.length > 0 ? roleCompetencies : competencyStats.comps;
+  const compChartItems = evaluatedCompetencies.filter((c) => c.is_required != null);
   const compChartReached = compChartItems.filter((c) => c.status === 'reached').length;
   const compChartInProgress = compChartItems.filter((c) => c.status === 'in_progress').length;
   const compChartNotStarted = compChartItems.length - compChartReached - compChartInProgress;
@@ -817,11 +804,21 @@ export default function HrEmployeeProfilePage() {
 
   const tabCounts = {
     overview: null,
-    competencies: profile.competencies?.length ?? 0,
+    competencies: employeeCompetencies.length,
     documents: profile.documents?.length ?? 0,
     moodle: profile.moodle_courses?.length ?? 0,
     roadmap: employeePlans.length,
   };
+
+  const renderCompetencyDetails = (competency) => (
+    <EmployeeCompetencyDetails
+      competency={competency}
+      documents={profile.documents || []}
+      canEdit={canEdit}
+      updatingCriterionId={updatingCriterionId}
+      onCriterionUpdate={handleCriterionUpdate}
+    />
+  );
 
   return (
     <div className={`${styles.page} ${styles.workspacePage}`}>
@@ -1150,8 +1147,10 @@ export default function HrEmployeeProfilePage() {
                             <div className={styles.checkInlineText}>
                               <strong className={styles.checkInlineLabel}>{item.label}:</strong>{' '}
                               <span>{item.actual}</span>
-                              <span className={styles.checkInlineReq}>, требуется: {item.required}</span>
                             </div>
+                            {(item.status === 'mismatch' || item.status === 'missing_data') && (
+                              <span className={styles.checkInlineReq}>Требуется: {item.required}</span>
+                            )}
                           </div>
                         );
                       })}
@@ -1165,7 +1164,7 @@ export default function HrEmployeeProfilePage() {
                     percent={compChartPct}
                     segments={competencyChartSegments}
                     action={
-                      compChartItems.length > 0 ? (
+                      employeeCompetencies.length > 0 ? (
                         <button
                           type="button"
                           className={styles.readinessChartLink}
@@ -1200,8 +1199,12 @@ export default function HrEmployeeProfilePage() {
                             type="button"
                             className={`${styles.readinessItemRow} ${styles.readinessItemBtn}`}
                             onClick={() => {
-                              setExpandedComps((prev) => ({ ...prev, [comp.competency_id]: true }));
-                              setActiveTab('competencies');
+                              if (comp.status === 'missing') {
+                                setGapCompetencyId(comp.competency_id);
+                              } else {
+                                setActiveCompetencyId(comp.competency_id);
+                                setActiveTab('competencies');
+                              }
                             }}
                           >
                             <ReadinessItemIcon state={glyphState} label={statusLabel} />
@@ -1232,274 +1235,56 @@ export default function HrEmployeeProfilePage() {
           </div>
         )}
 
-        {/* ================= TAB 2: КОМПЕТЕНЦИИ ================= */}
         {activeTab === 'competencies' && (
           <section className={styles.profileTabPane} aria-label="Компетенции сотрудника">
-            <div className={styles.profileSummaryBar}>
-              <div
-                className={styles.compThinBarWrap}
-                role="img"
-                aria-label={`Компетенции: подтверждено ${competencyStats.reached}, в процессе ${competencyStats.inProgress}, пробелов ${competencyStats.missing} из ${competencyStats.comps.length}`}
-              >
-                <div className={styles.compThinBar}>
-                  {competencyStats.comps.length > 0 && (
-                    <>
-                      {competencyStats.reached > 0 && (
-                        <span
-                          className={`${styles.compThinBarSeg} ${styles.compThinBarReached}`}
-                          style={{
-                            width: `${(competencyStats.reached / competencyStats.comps.length) * 100}%`,
-                          }}
-                          title={`Подтверждено: ${competencyStats.reached}`}
-                        />
-                      )}
-                      {competencyStats.inProgress > 0 && (
-                        <span
-                          className={`${styles.compThinBarSeg} ${styles.compThinBarProgress}`}
-                          style={{
-                            width: `${(competencyStats.inProgress / competencyStats.comps.length) * 100}%`,
-                          }}
-                          title={`В процессе: ${competencyStats.inProgress}`}
-                        />
-                      )}
-                      {competencyStats.missing > 0 && (
-                        <span
-                          className={`${styles.compThinBarSeg} ${styles.compThinBarMissing}`}
-                          style={{
-                            width: `${(competencyStats.missing / competencyStats.comps.length) * 100}%`,
-                          }}
-                          title={`Пробелов: ${competencyStats.missing}`}
-                        />
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {competencyStats.comps.length > 0 && (
-                <button
-                  type="button"
-                  className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
-                  onClick={toggleAllComps}
-                >
-                  {competencyStats.allOpen ? 'Свернуть все' : 'Развернуть все'}
-                </button>
-              )}
-            </div>
-
             <div className={styles.profileTabScroll}>
-              {!profile.staffing_role_id && competencyStats.comps.length === 0 ? (
+              {employeeCompetencies.length === 0 ? (
                 <div className={styles.emptyState}>
-                  <p className={styles.emptyText}>
-                    Штатная роль не назначена. Выберите должность на вкладке «Главная».
-                  </p>
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    onClick={() => setActiveTab('overview')}
-                  >
-                    Перейти на «Главную»
-                  </button>
-                </div>
-              ) : competencyStats.comps.length === 0 ? (
-                <div className={styles.emptyState}>
-                  <p className={styles.emptyText}>
-                    К назначенной должности пока не привязаны карточки компетенций.
-                  </p>
+                  <p className={styles.emptyText}>У сотрудника пока нет подтверждённых или начатых компетенций.</p>
                 </div>
               ) : (
-                competencyStats.comps.map((comp) => {
-                  const isOpen = Boolean(expandedComps[comp.competency_id]);
-                  const roleTag =
-                    comp.is_required === true
-                      ? 'Обязательная'
-                      : comp.is_required === false
-                        ? 'Желательная'
-                        : 'Дополнительная';
-                  const progressText =
-                    comp.rule_mode === 'all_required'
-                      ? `Условия: ${comp.mandatory_done}/${comp.mandatory_total}`
-                      : `Обяз. ${comp.mandatory_done}/${comp.mandatory_total} · Баллы ${comp.optional_points_earned}/${comp.min_optional_points || comp.optional_points_max}`;
+                <div
+                  ref={competencyGridRef}
+                  className={styles.employeeCompetencyGrid}
+                  style={{ '--competency-columns': competencyColumns }}
+                >
+                  {employeeCompetencies.map((comp, index) => {
+                    const id = comp.competency_id;
+                    const isOpen = id === activeCompetencyId;
+                    const statusLabel = COMPETENCY_STATUS_LABELS[comp.status];
 
-                  return (
-                    <div key={comp.competency_id} className={styles.compSection}>
-                      <button
-                        type="button"
-                        className={`${styles.compHeader} ${styles.profileCompHeader}`}
-                        onClick={() => toggleComp(comp.competency_id)}
-                        aria-expanded={isOpen}
-                      >
-                        <span className={styles.compHeaderLeft}>
+                    return (
+                      <React.Fragment key={id}>
+                        <button
+                          id={`employee-competency-card-${id}`}
+                          type="button"
+                          className={styles.employeeCompetencyCard}
+                          data-status={comp.status}
+                          onClick={() => setActiveCompetencyId((prev) => (prev === id ? null : id))}
+                          aria-expanded={isOpen}
+                          aria-controls={isOpen ? `employee-competency-details-${id}` : undefined}
+                        >
+                          <span className={styles.employeeCompetencyCardText}>
+                            <strong>{formatCompetencyTitle(comp.name, comp.grade_label)}</strong>
+                            <span>{statusLabel}</span>
+                          </span>
                           <span className={`${styles.compChevron} ${isOpen ? styles.compChevronOpen : ''}`}>
                             <ChevronIcon size={16} />
                           </span>
-                          <span className={styles.compName}>
-                            {formatCompetencyTitle(comp.name, comp.grade_label)}
-                          </span>
-                          <span className={styles.tag}>{roleTag}</span>
-                        </span>
-                        <span className={styles.compHeaderRight}>
-                          <span>{progressText}</span>
-                          {comp.strength_bonus_points > 0 && (
-                            <span className={`${styles.badge} ${styles.badgeGreen}`}>
-                              +{comp.strength_bonus_points} б.
-                            </span>
-                          )}
-                        </span>
-                      </button>
-
-                      {isOpen && (
-                        <div className={styles.compBody}>
-                          <div className={styles.tableScroll}>
-                            <table
-                              className={`${styles.dataTable} ${styles.profileFullTable} ${styles.compCriteriaTable}`}
-                            >
-                              <thead>
-                                <tr>
-                                  <th><span className={styles.colHeaderPill}>Условие</span></th>
-                                  <th><span className={styles.colHeaderPill}>Правило</span></th>
-                                  <th><span className={styles.colHeaderPill}>Факт / источник</span></th>
-                                  {canEdit && <th><span className={styles.colHeaderPill}>Управление</span></th>}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {(comp.criteria || []).map((crit) => {
-                                  const TypeIcon = CRITERION_ICONS[crit.criterion_type] || ChecklistIcon;
-                                  const isBusy = updatingCriterionId === crit.id;
-                                  const isMoodleAutoDone =
-                                    crit.criterion_type === 'moodle_course' &&
-                                    crit.effective_source === 'moodle' &&
-                                    crit.status === 'completed';
-
-                                  const subtitleParts = [];
-                                  if (
-                                    crit.criterion_type === 'moodle_course' &&
-                                    crit.moodle_course_name &&
-                                    crit.moodle_course_name !== crit.title
-                                  ) {
-                                    subtitleParts.push(crit.moodle_course_name);
-                                  }
-                                  if (crit.required_months) {
-                                    subtitleParts.push(`от ${crit.required_months} мес.`);
-                                  }
-                                  if (crit.document_type_label) {
-                                    subtitleParts.push(crit.document_type_label);
-                                  }
-
-                                  return (
-                                    <tr key={crit.id}>
-                                      <td>
-                                        <div className={styles.criterionTypeInline}>
-                                          <TypeIcon size={15} />
-                                          <div>
-                                            <span className={styles.cellPrimary}>{crit.title}</span>
-                                            {subtitleParts.length > 0 && (
-                                              <span className={styles.cellSecondary}>
-                                                {subtitleParts.join(' · ')}
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </td>
-                                      <td className={styles.tabular}>
-                                        {comp.rule_mode === 'all_required' || crit.is_mandatory
-                                          ? 'Обязательно'
-                                          : `+${crit.points} б.`}
-                                      </td>
-                                      <td>
-                                        {crit.effective_source === 'moodle' ? (
-                                          <span
-                                            className={`${styles.badge} ${
-                                              crit.status === 'completed' ? styles.badgeGreen : styles.badgeAmber
-                                            }`}
-                                          >
-                                            Moodle · {Math.round(crit.moodle_progress ?? (crit.status === 'completed' ? 100 : 0))}%
-                                          </span>
-                                        ) : crit.document_issue ? (
-                                          <span className={`${styles.badge} ${styles.badgeAmber}`}>
-                                            {crit.document_issue}
-                                          </span>
-                                        ) : crit.effective_source === 'document' && crit.status === 'completed' ? (
-                                          <span className={`${styles.badge} ${styles.badgeGreen}`}>
-                                            Документ · проверен
-                                          </span>
-                                        ) : crit.status === 'completed' ? (
-                                          <span className={`${styles.badge} ${styles.badgeGreen}`}>
-                                            Подтверждено HR
-                                          </span>
-                                        ) : crit.status === 'in_progress' ? (
-                                          <span className={`${styles.badge} ${styles.badgeAmber}`}>
-                                            В процессе
-                                          </span>
-                                        ) : (
-                                          <span>—</span>
-                                        )}
-                                      </td>
-                                      {canEdit && (
-                                        <td>
-                                          <div className={styles.criterionControlStack}>
-                                            <select
-                                              className={`${styles.select} ${styles.selectCompact}`}
-                                              value={isMoodleAutoDone ? 'completed' : crit.manual_status}
-                                              disabled={isBusy || isMoodleAutoDone}
-                                              onChange={(e) =>
-                                                handleCriterionUpdate(
-                                                  crit,
-                                                  e.target.value,
-                                                  crit.document_id,
-                                                )
-                                              }
-                                              aria-label={`Статус условия ${crit.title}`}
-                                            >
-                                              <option value="not_started">
-                                                {CRITERION_STATUS_LABELS.not_started}
-                                              </option>
-                                              <option value="in_progress">
-                                                {CRITERION_STATUS_LABELS.in_progress}
-                                              </option>
-                                              <option value="completed">
-                                                {CRITERION_STATUS_LABELS.completed}
-                                              </option>
-                                            </select>
-
-                                            {crit.criterion_type === 'document' && (
-                                              <select
-                                                className={`${styles.select} ${styles.selectCompact}`}
-                                                value={crit.document_id ?? ''}
-                                                disabled={isBusy}
-                                                onChange={(e) => {
-                                                  const nextDocId =
-                                                    e.target.value === '' ? null : Number(e.target.value);
-                                                  const nextStatus =
-                                                    nextDocId && crit.manual_status === 'not_started'
-                                                      ? 'completed'
-                                                      : crit.manual_status;
-                                                  handleCriterionUpdate(crit, nextStatus, nextDocId);
-                                                }}
-                                                aria-label={`Документ для условия ${crit.title}`}
-                                              >
-                                                <option value="">Без документа</option>
-                                                {(profile.documents || []).map((doc) => (
-                                                  <option key={doc.id} value={String(doc.id)}>
-                                                    {doc.title} ({DOC_STATUS_LABELS[doc.effective_status] || doc.effective_status})
-                                                  </option>
-                                                ))}
-                                              </select>
-                                            )}
-                                          </div>
-                                        </td>
-                                      )}
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+                        </button>
+                        {activeCompetencyIndex >= 0 && index === activeCompetencyRowEnd && (
+                          <section
+                            id={`employee-competency-details-${activeCompetencyId}`}
+                            className={styles.employeeCompetencyPanel}
+                            aria-labelledby={`employee-competency-card-${activeCompetencyId}`}
+                          >
+                            {renderCompetencyDetails(employeeCompetencies[activeCompetencyIndex])}
+                          </section>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </section>
@@ -1895,6 +1680,27 @@ export default function HrEmployeeProfilePage() {
       />
 
       {/* Add / Edit Document Drawer with File Upload */}
+      {gapCompetency && (
+        <dialog
+          ref={competencyDialogRef}
+          className={styles.employeeCompetencyDialog}
+          aria-labelledby="employee-competency-dialog-title"
+          onClose={() => setGapCompetencyId(null)}
+        >
+          <header className={styles.drawerHeader}>
+            <h2 id="employee-competency-dialog-title">
+              {formatCompetencyTitle(gapCompetency.name, gapCompetency.grade_label)}
+            </h2>
+            <form method="dialog">
+              <button type="submit" className={styles.iconBtn} aria-label="Закрыть">
+                <CloseIcon size={16} />
+              </button>
+            </form>
+          </header>
+          {renderCompetencyDetails(gapCompetency)}
+        </dialog>
+      )}
+
       {docDrawerOpen && (
         <div
           className={styles.backdrop}

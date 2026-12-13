@@ -2159,8 +2159,117 @@
   padding-right: 28px;
 }
 
-.profileCompHeader {
-  padding: 14px 28px;
+.employeeCompetencyGrid {
+  --competency-grid-gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(var(--competency-columns, 1), minmax(0, 1fr));
+  gap: var(--competency-grid-gap);
+  padding: 22px 28px;
+}
+
+.employeeCompetencyCard {
+  --competency-status-color: var(--chart-done);
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 80px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.employeeCompetencyCard::before {
+  content: '';
+  position: absolute;
+  inset-block: -1px;
+  left: -1px;
+  width: 4px;
+  background: var(--competency-status-color);
+  pointer-events: none;
+}
+
+.employeeCompetencyCard[data-status='in_progress'] {
+  --competency-status-color: var(--chart-progress);
+}
+
+.employeeCompetencyCard:hover {
+  background: var(--surface-2);
+}
+
+.employeeCompetencyCard:focus-visible {
+  outline: 2px solid var(--text-2);
+  outline-offset: 2px;
+}
+
+.employeeCompetencyCard[aria-expanded='true'] {
+  border-color: var(--border-strong);
+}
+
+.employeeCompetencyCard[aria-expanded='true']::after {
+  content: '';
+  position: absolute;
+  bottom: calc(-1 * var(--competency-grid-gap) - 1px);
+  left: 50%;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  border-top: 1px solid var(--border-strong);
+  border-left: 1px solid var(--border-strong);
+  background: var(--surface);
+  transform: translate(-50%, 50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.employeeCompetencyCardText {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.employeeCompetencyCardText strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.employeeCompetencyCardText > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.employeeCompetencyPanel {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.compCriteriaTable .criterionStatusText {
+  color: var(--text);
+}
+
+.employeeCompetencyDialog {
+  width: min(840px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.employeeCompetencyDialog::backdrop {
+  background: rgb(0 0 0 / 40%);
 }
 
 /* Documents Direct Upload Dropzone & File Pills */
@@ -2793,7 +2902,7 @@
 .staffingRolesGridRow {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(210px, 1.7fr) minmax(120px, 0.95fr) minmax(165px, 1.15fr) minmax(190px, 1.4fr) 72px 36px;
+  grid-template-columns: 24px minmax(210px, 1.7fr) minmax(120px, 0.95fr) minmax(165px, 1.15fr) minmax(190px, 1.4fr) 72px 36px;
   align-items: center;
   gap: 14px;
 }
@@ -2823,11 +2932,13 @@
 }
 
 .staffingRolesGridRow:hover,
+.staffingAddRow:hover,
 .competenciesGridRow:hover {
   background: var(--row-hover);
 }
 
 .staffingRolesGridRow:focus-visible,
+.staffingAddRow:focus-visible,
 .competenciesGridRow:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -2835,23 +2946,59 @@
 
 .staffingSplitOpen .staffingRolesGridHeader,
 .staffingSplitOpen .staffingRolesGridRow {
-  grid-template-columns: minmax(150px, 1.55fr) minmax(90px, 0.85fr) minmax(135px, 1.15fr) 64px 36px;
+  grid-template-columns: 24px minmax(150px, 1.55fr) minmax(90px, 0.85fr) minmax(135px, 1.15fr) 64px 36px;
   padding-right: 22px;
+}
+
+.staffingRowNumber {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.staffingRolesGridRow .staffingRowNumber,
+.competenciesGridRow .staffingRowNumber {
+  font-size: 12px;
+}
+
+.staffingAddRow {
+  display: grid;
+  grid-template-columns: 24px max-content auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 28px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.staffingAddShortcut {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.staffingAddShortcut kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
 }
 
 .competenciesGridHeader,
 .competenciesGridRow {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(115px, 0.95fr) 74px 82px 72px 96px 24px;
+  grid-template-columns: 24px minmax(220px, 2fr) minmax(115px, 0.95fr) 74px 82px 72px 96px 24px;
   align-items: center;
-  gap: 12px;
-}
-
-.staffingSplitOpen .competenciesGridHeader,
-.staffingSplitOpen .competenciesGridRow {
-  grid-template-columns: minmax(150px, 1.8fr) minmax(90px, 0.9fr) 58px 68px 54px 78px 24px;
-  padding-right: 22px;
+  gap: 14px;
 }
 
 .gridCellMuted {
@@ -2877,6 +3024,7 @@
 
 /* Employee Profile Formal Checks: Inline text + filled/hollow circle indicators */
 .checkInlineText {
+  flex: 1;
   min-width: 0;
   font-size: 12.5px;
   line-height: 1.45;
@@ -2889,7 +3037,13 @@
 }
 
 .checkInlineReq {
+  flex: 0 1 auto;
+  max-width: 47%;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .checkCircle {
@@ -2974,8 +3128,9 @@
 }
 
 /* Employee Profile Tab 2: White Criteria Header + Vertical Column Dividers */
-.compCriteriaTable thead th {
+.dataTable.compCriteriaTable thead th {
   background: var(--surface);
+  border-bottom-color: var(--border);
 }
 
 .compCriteriaTable thead th:not(:last-child),
@@ -2990,6 +3145,10 @@
 }
 
 @media (max-width: 768px) {
+  .employeeCompetencyGrid {
+    padding: 16px;
+  }
+
   .page {
     padding: 18px 14px 36px;
   }
@@ -3020,22 +3179,13 @@
   .staffingRow,
   .staffingRolesGridHeader,
   .staffingRolesGridRow,
+  .staffingAddRow,
   .competenciesGridHeader,
   .competenciesGridRow,
   .employeesListGridHeader,
   .employeesListRow {
     padding-left: 16px;
     padding-right: 16px;
-  }
-
-  .competenciesGridHeader,
-  .competenciesGridRow {
-    grid-template-columns: minmax(0, 1.5fr) minmax(85px, 0.9fr);
-  }
-
-  .competenciesGridHeader > span:nth-child(n + 3),
-  .competenciesGridRow > span:nth-child(n + 3) {
-    display: none;
   }
 
   .listWideOnly,
@@ -3152,21 +3302,41 @@
 .staffingRolesGridRow .listWideOnly { overflow: hidden; }
 .staffingListPane { container-type: inline-size; min-width: 0; }
 
-@container (max-width: 930px) {
+@container (max-width: 975px) {
   .staffingRolesGridHeader, .staffingRolesGridRow {
-    grid-template-columns: minmax(150px, 1.55fr) minmax(90px, .85fr) minmax(135px, 1.15fr) 64px 36px;
+    grid-template-columns: 24px minmax(150px, 1.55fr) minmax(90px, .85fr) minmax(135px, 1.15fr) 64px 36px;
   }
   .staffingRolesGridHeader .listWideOnly, .staffingRolesGridRow .listWideOnly { display: none; }
 }
 
-@container (max-width: 600px) {
+@container (max-width: 880px) {
+  .competenciesGridHeader, .competenciesGridRow {
+    grid-template-columns: 24px minmax(118px, 1.8fr) minmax(85px, 0.9fr) 45px 56px 33px 75px 18px;
+  }
+}
+
+@container (max-width: 640px) {
   .staffingRolesGridHeader, .staffingRolesGridRow,
   .staffingSplitOpen .staffingRolesGridHeader, .staffingSplitOpen .staffingRolesGridRow {
-    grid-template-columns: minmax(0, 1.4fr) minmax(80px, 0.9fr) 58px 36px;
+    grid-template-columns: 24px minmax(0, 1.4fr) minmax(80px, 0.9fr) 58px 36px;
+  }
+  .staffingRolesGridHeader, .staffingRolesGridRow, .staffingAddRow,
+  .competenciesGridHeader, .competenciesGridRow,
+  .staffingSplitOpen .staffingRolesGridHeader, .staffingSplitOpen .staffingRolesGridRow {
     gap: 6px;
     padding-inline: 16px;
   }
-  .staffingRolesGridHeader > span:nth-child(3), .staffingRolesGridRow > span:nth-child(3) { display: none; }
+  .staffingSalary { display: none; }
+}
+
+@container (max-width: 550px) {
+  .competenciesGridHeader, .competenciesGridRow {
+    grid-template-columns: 24px minmax(0, 1.5fr) minmax(85px, 0.9fr);
+  }
+  .competenciesGridHeader > span:nth-child(n + 4),
+  .competenciesGridRow > span:nth-child(n + 4) {
+    display: none;
+  }
 }
 
 /* Сравнение по штатной должности */

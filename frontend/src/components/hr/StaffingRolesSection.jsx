@@ -12,6 +12,7 @@ import {
   TrashIcon,
 } from '../DashboardIcons.jsx';
 import ConfirmDialog from '../../mcp/components/ConfirmDialog.tsx';
+import AddListRow from './AddListRow.jsx';
 import {
   GENDER_LABELS,
   formatCompetencyTitle,
@@ -591,9 +592,10 @@ export default function StaffingRolesSection({
         {/* Left pane: Full-bleed role table */}
         <section className={styles.staffingListPane} aria-label="Список штатных должностей">
           <div className={styles.staffingRolesGridHeader}>
+            <span className={styles.staffingRowNumber}>№</span>
             <span>Должность</span>
             <span>Подразделение</span>
-            <span>Зарплатная вилка</span>
+            <span className={styles.staffingSalary}>Зарплатная вилка</span>
             <span className={styles.listWideOnly}>Компетенции</span>
             <span className={`${styles.tabular} ${styles.alignRight}`}>Штат</span>
             <span aria-hidden="true" />
@@ -616,21 +618,14 @@ export default function StaffingRolesSection({
                     ? 'В штатном расписании пока нет должностей.'
                     : 'По заданным фильтрам должности не найдены.'}
                 </p>
-                {hasActiveFilters ? (
+                {hasActiveFilters && (
                   <button type="button" className={styles.secondaryBtn} onClick={resetFilters}>
                     Сбросить фильтры
                   </button>
-                ) : (
-                  canEdit && (
-                    <button type="button" className={styles.primaryBtn} onClick={openCreateDrawer}>
-                      <PlusIcon size={15} />
-                      <span>Добавить должность</span>
-                    </button>
-                  )
                 )}
               </div>
             ) : (
-              filteredRoles.map((role) => {
+              filteredRoles.map((role, index) => {
                 const isSelected = selectedRole?.id === role.id;
                 const salaryText = formatSalaryRange(role.salary_min, role.salary_max);
                 const deptText = role.department_name || '—';
@@ -647,19 +642,20 @@ export default function StaffingRolesSection({
                     className={`${styles.staffingRolesGridRow} ${isSelected ? styles.staffingRowSelected : ''}`}
                     onClick={toggleRole}
                     onKeyDown={(e) => {
-                      if (e.target.closest('a, button') || !['Enter', ' '].includes(e.key)) return;
+                      if (e.ctrlKey || e.target.closest('a, button') || !['Enter', ' '].includes(e.key)) return;
                       e.preventDefault();
                       toggleRole();
                     }}
                     aria-pressed={isSelected}
                   >
+                    <span className={styles.staffingRowNumber}>{index + 1}</span>
                     <span className={styles.staffingRowMain}>
                       <span className={styles.staffingRowTitle}>{role.title}</span>
                     </span>
 
                     <span className={styles.gridCellMuted}>{deptText}</span>
 
-                    <span className={`${styles.gridCellValue} ${styles.tabular}`}>{salaryText}</span>
+                    <span className={`${styles.staffingSalary} ${styles.gridCellValue} ${styles.tabular}`}>{salaryText}</span>
 
                     <span className={styles.listWideOnly}>
                       {comps.length > 0 ? (
@@ -693,6 +689,13 @@ export default function StaffingRolesSection({
                   </div>
                 );
               })
+            )}
+            {canEdit && !loading && (
+              <AddListRow
+                label="Добавить должность"
+                onAdd={openCreateDrawer}
+                shortcutEnabled={!drawerOpen && !deleteTarget}
+              />
             )}
           </div>
         </section>

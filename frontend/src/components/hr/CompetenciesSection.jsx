@@ -16,6 +16,7 @@ import {
   TrashIcon,
 } from '../DashboardIcons.jsx';
 import ConfirmDialog from '../../mcp/components/ConfirmDialog.tsx';
+import AddListRow from './AddListRow.jsx';
 import {
   CRITERION_TYPE_LABELS,
   formatCompetencyRuleSummary,
@@ -233,12 +234,12 @@ export default function CompetenciesSection({
   const validation = useMemo(() => validateCompetencyForm(form), [form]);
   const thresholdError = validation.fieldErrors.min_optional_points || validation.fieldErrors.min_optional_count;
 
-  const openCreateDrawer = () => {
+  const openCreateDrawer = useCallback(() => {
     setEditingComp(null);
     setForm(EMPTY_FORM);
     setShowErrors(false);
     setDrawerOpen(true);
-  };
+  }, []);
 
   const openEditDrawer = (comp) => {
     setEditingComp(comp);
@@ -497,6 +498,7 @@ export default function CompetenciesSection({
       <div className={`${styles.staffingSplit} ${selectedComp ? styles.staffingSplitOpen : ''}`}>
         <section className={styles.staffingListPane} aria-label="Список карточек компетенций">
           <div className={styles.competenciesGridHeader}>
+            <span className={styles.staffingRowNumber}>№</span>
             <span>Компетенция</span>
             <span>Категория</span>
             <span className={styles.alignRight}>Курсы</span>
@@ -522,21 +524,14 @@ export default function CompetenciesSection({
                     ? 'Карточки компетенций ещё не созданы.'
                     : 'По заданным фильтрам компетенции не найдены.'}
                 </p>
-                {hasActiveFilters ? (
+                {hasActiveFilters && (
                   <button type="button" className={styles.secondaryBtn} onClick={resetFilters}>
                     Сбросить фильтры
                   </button>
-                ) : (
-                  canEdit && (
-                    <button type="button" className={styles.primaryBtn} onClick={openCreateDrawer}>
-                      <PlusIcon size={15} />
-                      <span>Новая компетенция</span>
-                    </button>
-                  )
                 )}
               </div>
             ) : (
-              filteredCompetencies.map((comp) => {
+              filteredCompetencies.map((comp, index) => {
                 const isSelected = selectedComp?.id === comp.id;
                 const countsByType = getCriteriaTypeCounts(comp);
 
@@ -548,6 +543,7 @@ export default function CompetenciesSection({
                     onClick={() => setSelectedCompId((prev) => (prev === comp.id ? null : comp.id))}
                     aria-pressed={isSelected}
                   >
+                    <span className={styles.staffingRowNumber}>{index + 1}</span>
                     <span className={styles.staffingRowMain}>
                       <span className={styles.staffingRowTitle}>
                         {formatCompetencyTitle(comp.name, comp.grade_label)}
@@ -578,6 +574,13 @@ export default function CompetenciesSection({
                   </button>
                 );
               })
+            )}
+            {canEdit && !loading && (
+              <AddListRow
+                label="Добавить компетенцию"
+                onAdd={openCreateDrawer}
+                shortcutEnabled={!drawerOpen && !deleteTarget}
+              />
             )}
           </div>
         </section>

@@ -12,7 +12,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -329,31 +329,37 @@ def _build_employee_profile(db: Session, user: User) -> dict[str, Any]:
                 )
             )
 
-    extra_comp_ids = sorted(
-        {
-            r.criterion.competency_id
-            for r in records
-            if r.criterion is not None and r.criterion.competency_id not in seen_comp_ids
-        }
-    )
-    if extra_comp_ids:
+    recorded_comp_ids = {
+        r.criterion.competency_id
+        for r in records
+        if r.criterion is not None and r.criterion.competency_id not in seen_comp_ids
+    }
+    if recorded_comp_ids or course_ids:
         extra_comps = (
             db.query(Competency)
             .options(joinedload(Competency.criteria))
-            .filter(Competency.id.in_(extra_comp_ids))
+            .filter(
+                Competency.id.notin_(seen_comp_ids),
+                or_(
+                    Competency.id.in_(recorded_comp_ids),
+                    Competency.criteria.any(and_(
+                        CompetencyCriterion.criterion_type == "moodle_course",
+                        CompetencyCriterion.moodle_course_id.in_(course_ids),
+                    )),
+                ),
+            )
             .order_by(Competency.name.asc(), Competency.grade_label.asc())
             .all()
         )
         for comp in extra_comps:
-            competencies_eval.append(
-                evaluate_competency_for_user(
-                    comp,
-                    records_by_criterion,
-                    enrollments_by_course,
-                    documents_by_id,
-                    is_required=None,
-                )
+            evaluated = evaluate_competency_for_user(
+                comp,
+                records_by_criterion,
+                enrollments_by_course,
+                documents_by_id,
             )
+            if comp.id in recorded_comp_ids or evaluated["status"] != "missing":
+                competencies_eval.append(evaluated)
 
     role_comps_only = [c for c in competencies_eval if c["is_required"] is not None]
     reached_role_comps = sum(1 for c in role_comps_only if c["status"] == "reached")

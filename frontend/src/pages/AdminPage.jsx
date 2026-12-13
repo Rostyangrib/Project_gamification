@@ -865,7 +865,7 @@ const AdminPage = () => {
                             )}
                           </td>
                           <td>
-                            <span className={adminStyles.adminCountPill}>
+                            <span className={adminStyles.adminCount}>
                               {dept.employees_count || 0}
                             </span>
                           </td>
@@ -1055,9 +1055,8 @@ const AdminPage = () => {
 
                             <td>
                               <span
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${roleConf.badgeClass}`}
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${roleConf.badgeClass}`}
                               >
-                                <span className="w-1.5 h-1.5 rounded-full bg-current" />
                                 {roleConf.label}
                               </span>
                             </td>
