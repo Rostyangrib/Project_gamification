@@ -1,0 +1,7 @@
+name: game-industry
+
+include:
+  - path:
+      - compose.production.yml
+      - compose.local.yml
+    env_file: shared/.env

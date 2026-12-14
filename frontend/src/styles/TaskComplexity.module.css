@@ -1,0 +1,39 @@
+.analysis {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.analysis summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.analysis p {
+  margin: 0 0 6px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.analysis details p {
+  margin: 6px 0 0;
+}
+
+.criteria {
+  max-width: 360px;
+  padding: 0;
+  margin: 4px 0 0;
+  list-style: none;
+}
+
+.criteria li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.criteria strong {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}

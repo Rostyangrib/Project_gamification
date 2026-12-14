@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -8,13 +8,37 @@ import {
   PlusIcon, RefreshIcon, SearchIcon, TrashIcon, TrophyIcon, UsersIcon,
 } from '../components/DashboardIcons.jsx';
 import ConfirmDialog from '../mcp/components/ConfirmDialog.tsx';
+import TaskComplexity from '../components/TaskComplexity.jsx';
 import styles from '../styles/ManagerPage.module.css';
+import { taskPath } from '../utils/dashboard.js';
 import { filterCompetitions, getCompetitionStatus } from '../utils/managerDashboard.js';
 import { getDefaultRouteForRole } from '../utils/roles.js';
 
 const PAGE_SIZE = 8;
 const emptyCompetition = { title: '', start_date: '', end_date: '' };
-const emptyTask = { title: '', due_date: '', user_ids: [], tag_ids: [] };
+let nextTaskDraftId = 0;
+const createTaskDraft = () => ({
+  draftId: nextTaskDraftId++,
+  title: '', description: '', due_date: '', user_ids: [], tag_ids: [],
+  assessment: null, assessing: false, points: '', adjustmentReason: '',
+});
+
+function taskAssessmentPayload(task) {
+  if (task.assessing) throw new Error('Дождитесь оценки задачи');
+  if (!task.assessment) throw new Error(`Оцените задачу «${task.title.trim()}» перед сохранением`);
+
+  const points = Number(task.points);
+  if (!Number.isInteger(points) || points < 1 || points > 100) {
+    throw new Error('Укажите целое число баллов от 1 до 100');
+  }
+  const reason = task.adjustmentReason.trim();
+  if (points !== task.assessment.analysis.estimated_points && !reason) {
+    throw new Error('Укажите причину корректировки баллов');
+  }
+  return {
+    title: task.title.trim(), description: task.description.trim(), token: task.assessment.token, points, reason,
+  };
+}
 
 const toInputDate = (value) => {
   if (!value) return '';
@@ -179,7 +203,7 @@ export default function ManagerPage() {
   const [dialog, setDialog] = useState(null);
   const [draft, setDraft] = useState(emptyCompetition);
   const [draftParticipants, setDraftParticipants] = useState([]);
-  const [draftTasks, setDraftTasks] = useState([{ ...emptyTask }]);
+  const [draftTasks, setDraftTasks] = useState(() => [createTaskDraft()]);
   const [submitting, setSubmitting] = useState(false);
   const [participantSearch, setParticipantSearch] = useState('');
   const [taskComposer, setTaskComposer] = useState(null);
@@ -302,13 +326,13 @@ export default function ManagerPage() {
   const openTaskComposer = async (competitionId) => {
     const participants = await loadDetail(competitionId, 'participants');
     if (participants === null) return;
-    setTaskComposer({ ...emptyTask, competitionId });
+    setTaskComposer({ ...createTaskDraft(), competitionId });
   };
 
   const openCreate = () => {
     setDraft(emptyCompetition);
     setDraftParticipants([]);
-    setDraftTasks([{ ...emptyTask }]);
+    setDraftTasks([createTaskDraft()]);
     setDialog({ type: 'create' });
   };
 
@@ -335,12 +359,6 @@ export default function ManagerPage() {
       toast.error('Выберите хотя бы одного участника');
       return;
     }
-    const validTasks = draftTasks.filter((task) => task.title.trim() && task.due_date && task.user_ids.length);
-    if (dialog.type === 'create' && !validTasks.length) {
-      toast.error('Добавьте хотя бы одну заполненную задачу');
-      return;
-    }
-
     setSubmitting(true);
     try {
       const payload = {
@@ -352,6 +370,21 @@ export default function ManagerPage() {
         await api.put(`/competitions/${dialog.competition.id}`, payload);
         toast.success('Соревнование успешно обновлено');
       } else {
+        const validTasks = draftTasks.filter((task) =>
+          task.title.trim() || task.description.trim() || task.due_date || task.user_ids.length || task.tag_ids.length
+        );
+        if (!validTasks.length || validTasks.some((task) =>
+          !task.title.trim() || !task.description.trim() || !task.due_date || !task.user_ids.length
+        )) {
+          throw new Error('Заполните название, описание, срок и исполнителей для каждой задачи');
+        }
+        const tasksToCreate = validTasks.map((task) => ({
+          message: task.title.trim(),
+          assessment: taskAssessmentPayload(task),
+          user_ids: task.user_ids,
+          due_date: task.due_date,
+          tag_ids: task.tag_ids,
+        }));
         const competition = await api.post('/competitions', payload);
         await Promise.all(
           draftParticipants.map((userId) =>
@@ -359,15 +392,12 @@ export default function ManagerPage() {
           )
         );
         const failedTasks = [];
-        for (const task of validTasks) {
+        for (const task of tasksToCreate) {
           const result = await api.post('/chat', {
-            message: `Создай задачу "${task.title.trim()}"`,
-            user_ids: task.user_ids,
-            due_date: task.due_date,
+            ...task,
             competition_id: competition.id,
-            tag_ids: task.tag_ids.length ? task.tag_ids : undefined,
           });
-          if (!result?.task_created) failedTasks.push(task.title.trim());
+          if (!result?.task_created) failedTasks.push(task.message);
         }
         if (failedTasks.length) {
           toast.error(`Соревнование создано. Не удалось создать задачи: ${failedTasks.join(', ')}`);
@@ -461,14 +491,15 @@ export default function ManagerPage() {
 
   const submitNewTask = async (event) => {
     event.preventDefault();
-    if (!taskComposer.title.trim() || !taskComposer.due_date || !taskComposer.user_ids.length) {
-      toast.error('Заполните название, срок и исполнителей');
+    if (!taskComposer.title.trim() || !taskComposer.description.trim() || !taskComposer.due_date || !taskComposer.user_ids.length) {
+      toast.error('Заполните название, описание, срок и исполнителей');
       return;
     }
     setSubmitting(true);
     try {
       const result = await api.post('/chat', {
-        message: `Создай задачу "${taskComposer.title.trim()}"`,
+        message: taskComposer.title.trim(),
+        assessment: taskAssessmentPayload(taskComposer),
         user_ids: taskComposer.user_ids,
         due_date: taskComposer.due_date,
         competition_id: taskComposer.competitionId,
@@ -1241,7 +1272,7 @@ function TaskList({
               <small className={styles.taskUserEmail}>{taskUser?.email || ''}</small>
             </div>
             <div>
-              <strong className={styles.taskTitle}>{task.title}</strong>
+              <Link className={`${styles.taskTitle} ${styles.taskLink}`} to={taskPath(task.id)}>{task.title}</Link>
               <small className={styles.taskPoints}>{task.estimated_points || 0} баллов</small>
             </div>
             <span className={styles.taskDueDate}>{formatDateTime(task.due_date)}</span>
@@ -1286,6 +1317,126 @@ function EmptyDetail({ text }) {
   );
 }
 
+function TaskAssessmentFields({ task, update, submitting }) {
+  const api = useApi();
+  const [error, setError] = useState('');
+  const analysis = task.assessment?.analysis;
+  const changedPoints = analysis && Number(task.points) !== analysis.estimated_points;
+  const busy = submitting || task.assessing;
+
+  const changeText = (field, value) => {
+    setError('');
+    update({ [field]: value, assessment: null, points: '', adjustmentReason: '' });
+  };
+
+  const assess = async () => {
+    setError('');
+    update({ assessing: true });
+    try {
+      const assessment = await api.post('/manager/tasks/assessment', {
+        title: task.title.trim(), description: task.description.trim(),
+      });
+      update({ assessment, points: String(assessment.analysis.estimated_points), adjustmentReason: '' });
+    } catch (requestError) {
+      setError(requestError.message || 'Не удалось оценить задачу');
+    } finally {
+      update({ assessing: false });
+    }
+  };
+
+  return (
+    <div className={styles.taskAssessment}>
+      <label className={styles.fieldFull}>
+        <span>Название задачи *</span>
+        <input
+          value={task.title}
+          onChange={(event) => changeText('title', event.target.value)}
+          disabled={busy}
+          maxLength={255}
+          className={styles.formTextInput}
+        />
+      </label>
+      <label className={styles.fieldFull}>
+        <span>Описание задачи *</span>
+        <textarea
+          value={task.description}
+          onChange={(event) => changeText('description', event.target.value)}
+          disabled={busy}
+          maxLength={10000}
+          className={`${styles.formTextInput} ${styles.taskDescription}`}
+          rows={3}
+        />
+      </label>
+      <button
+        type="button"
+        className={styles.btnSecondary}
+        disabled={busy || !task.title.trim() || !task.description.trim()}
+        onClick={assess}
+      >
+        {task.assessing ? 'Оцениваем…' : analysis ? 'Оценить заново' : 'Оценить задачу'}
+      </button>
+      {error && <p role="alert" className={styles.taskAssessmentError}>{error}</p>}
+      {analysis && (
+        <>
+          {analysis.breakdown ? <TaskComplexity analysis={analysis} /> : <p>{analysis.explanation}</p>}
+          <label className={`${styles.fieldFull} ${styles.taskPointsField}`}>
+            <span>Баллы за задачу</span>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              required
+              value={task.points}
+              onChange={(event) => update({ points: event.target.value })}
+              disabled={busy}
+              className={styles.formTextInput}
+            />
+          </label>
+          {changedPoints && (
+            <label className={styles.fieldFull}>
+              <span>Причина корректировки баллов *</span>
+              <textarea
+                required
+                maxLength={1000}
+                value={task.adjustmentReason}
+                onChange={(event) => update({ adjustmentReason: event.target.value })}
+                disabled={busy}
+                className={`${styles.formTextInput} ${styles.taskDescription}`}
+                rows={2}
+              />
+            </label>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TaskTags({ tags, selected, onChange }) {
+  if (!tags.length) return null;
+
+  return (
+    <fieldset className={styles.taskOptions}>
+      <legend>Теги ({selected.length} выбрано)</legend>
+      <div className={styles.miniTagsWrap}>
+        {tags.map((tag) => (
+          <label key={tag.id} className={styles.miniCheckTag}>
+            <input
+              type="checkbox"
+              checked={selected.includes(tag.id)}
+              onChange={() => onChange(selected.includes(tag.id)
+                ? selected.filter((id) => id !== tag.id)
+                : [...selected, tag.id])}
+            />
+            <span>{tag.name}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 function CompetitionForm({
   draft,
   setDraft,
@@ -1303,9 +1454,9 @@ function CompetitionForm({
   const toggle = (list, value) =>
     list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 
-  const updateTask = (index, patchValue) =>
+  const updateTask = (draftId, patchValue) =>
     setTasks((current) =>
-      current.map((task, taskIndex) => (taskIndex === index ? { ...task, ...patchValue } : task))
+      current.map((task) => (task.draftId === draftId ? { ...task, ...patchValue } : task))
     );
 
   return (
@@ -1387,7 +1538,7 @@ function CompetitionForm({
               <button
                 type="button"
                 className={styles.btnAddTaskDraft}
-                onClick={() => setTasks([...tasks, { ...emptyTask }])}
+                onClick={() => setTasks((current) => [...current, createTaskDraft()])}
               >
                 <PlusIcon size={12} />
                 <span>Добавить задание</span>
@@ -1395,13 +1546,13 @@ function CompetitionForm({
             </legend>
             <div className={styles.tasksDraftList}>
               {tasks.map((task, index) => (
-                <div className={styles.taskDraftItem} key={index}>
+                <div className={styles.taskDraftItem} key={task.draftId}>
                   <div className={styles.taskDraftItemHeader}>
                     <strong>Задание #{index + 1}</strong>
                     {tasks.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => setTasks(tasks.filter((_, itemIndex) => itemIndex !== index))}
+                        onClick={() => setTasks((current) => current.filter((item) => item.draftId !== task.draftId))}
                         aria-label="Удалить черновик"
                         className={styles.btnDeleteDraft}
                       >
@@ -1409,25 +1560,30 @@ function CompetitionForm({
                       </button>
                     )}
                   </div>
-                  <div className={styles.taskDraftInputsGrid}>
-                    <input
-                      placeholder="Название задания"
-                      value={task.title}
-                      onChange={(event) => updateTask(index, { title: event.target.value })}
-                      className={styles.formTextInput}
-                    />
+                  <TaskAssessmentFields
+                    task={task}
+                    update={(patchValue) => updateTask(task.draftId, patchValue)}
+                    submitting={submitting}
+                  />
+                  <TaskTags
+                    tags={tags}
+                    selected={task.tag_ids}
+                    onChange={(tag_ids) => updateTask(task.draftId, { tag_ids })}
+                  />
+                  <label className={styles.fieldFull}>
+                    <span>Дата выполнения *</span>
                     <input
                       type="datetime-local"
                       min={draft.start_date}
                       max={draft.end_date}
                       value={task.due_date}
-                      onChange={(event) => updateTask(index, { due_date: event.target.value })}
+                      onChange={(event) => updateTask(task.draftId, { due_date: event.target.value })}
                       className={styles.formTextInput}
                     />
-                  </div>
+                  </label>
 
-                  <div className={styles.miniAssigneesBox}>
-                    <span className={styles.miniLabel}>Исполнители:</span>
+                  <fieldset className={styles.taskOptions}>
+                    <legend>Исполнители * ({task.user_ids.length} выбрано)</legend>
                     <div className={styles.miniTagsWrap}>
                       {users
                         .filter((item) => selectedUsers.includes(item.id))
@@ -1437,7 +1593,7 @@ function CompetitionForm({
                               type="checkbox"
                               checked={task.user_ids.includes(item.id)}
                               onChange={() =>
-                                updateTask(index, { user_ids: toggle(task.user_ids, item.id) })
+                                updateTask(task.draftId, { user_ids: toggle(task.user_ids, item.id) })
                               }
                             />
                             <span>
@@ -1446,27 +1602,7 @@ function CompetitionForm({
                           </label>
                         ))}
                     </div>
-                  </div>
-
-                  {tags.length > 0 && (
-                    <div className={styles.miniAssigneesBox}>
-                      <span className={styles.miniLabel}>Теги:</span>
-                      <div className={styles.miniTagsWrap}>
-                        {tags.map((tag) => (
-                          <label key={tag.id} className={styles.miniCheckTag}>
-                            <input
-                              type="checkbox"
-                              checked={task.tag_ids.includes(tag.id)}
-                              onChange={() =>
-                                updateTask(index, { tag_ids: toggle(task.tag_ids, tag.id) })
-                              }
-                            />
-                            <span>{tag.name}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  </fieldset>
                 </div>
               ))}
             </div>
@@ -1488,42 +1624,37 @@ function CompetitionForm({
 
 function TaskComposer({ value, setValue, users, tags, competition, submitting, onSubmit }) {
   const toggle = (list, id) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
+  const update = (patchValue) => setValue((current) => (
+    current?.draftId === value.draftId ? { ...current, ...patchValue } : current
+  ));
 
   return (
     <form className={styles.dialogForm} onSubmit={onSubmit}>
-      <label className={styles.fieldFull}>
-        <span>Название задания *</span>
-        <input
-          value={value.title}
-          onChange={(event) => setValue({ ...value, title: event.target.value })}
-          placeholder="Например: Провести код-ревью модуля"
-          required
-          className={styles.formTextInput}
-        />
-      </label>
+      <TaskAssessmentFields task={value} update={update} submitting={submitting} />
+      <TaskTags tags={tags} selected={value.tag_ids} onChange={(tag_ids) => update({ tag_ids })} />
 
       <label className={styles.fieldFull}>
-        <span>Срок выполнения (дедлайн) *</span>
+        <span>Дата выполнения *</span>
         <input
           type="datetime-local"
           min={toInputDate(competition?.start_date)}
           max={toInputDate(competition?.end_date)}
           value={value.due_date}
-          onChange={(event) => setValue({ ...value, due_date: event.target.value })}
+          onChange={(event) => update({ due_date: event.target.value })}
           required
           className={styles.formTextInput}
         />
       </label>
 
-      <fieldset className={styles.dialogFieldset}>
-        <legend className={styles.dialogLegend}>Назначить исполнителей</legend>
+      <fieldset className={styles.taskOptions}>
+        <legend>Исполнители * ({value.user_ids.length} выбрано)</legend>
         <div className={styles.membersChoiceGrid}>
           {users.map((item) => (
             <label key={item.id} className={styles.memberCheckLabel}>
               <input
                 type="checkbox"
                 checked={value.user_ids.includes(item.id)}
-                onChange={() => setValue({ ...value, user_ids: toggle(value.user_ids, item.id) })}
+                onChange={() => update({ user_ids: toggle(value.user_ids, item.id) })}
               />
               <span>
                 <strong>
@@ -1535,24 +1666,6 @@ function TaskComposer({ value, setValue, users, tags, competition, submitting, o
           ))}
         </div>
       </fieldset>
-
-      {tags.length > 0 && (
-        <div className={styles.miniAssigneesBox}>
-          <span className={styles.miniLabel}>Теги задания:</span>
-          <div className={styles.miniTagsWrap}>
-            {tags.map((tag) => (
-              <label key={tag.id} className={styles.miniCheckTag}>
-                <input
-                  type="checkbox"
-                  checked={value.tag_ids.includes(tag.id)}
-                  onChange={() => setValue({ ...value, tag_ids: toggle(value.tag_ids, tag.id) })}
-                />
-                <span>{tag.name}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
 
       <footer className={styles.dialogFooter}>
         <button type="submit" className={styles.btnPrimary} disabled={submitting}>

@@ -1,17 +1,19 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 import re
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from jose import JWTError, jwt
+from pydantic import BaseModel, Field, StringConstraints
 import requests
 from sqlalchemy.orm import Session
 
+from auth import get_jwt_secret
 from database import Competition, Tag, Task, TaskStatus, TaskStatusHistory, TaskTag, User
 from db import get_db
-from dependencies import get_current_user
+from dependencies import get_current_user, require_manager
 from mail_yc_function import schedule_task_assigned_email
 from ml.ai_analyzer import (
     YandexAPIError,
@@ -29,8 +31,21 @@ router = APIRouter()
 _BANNED_FRAGMENTS = ("покур", "раскур", "курить", "курев", "сигарет", "кальян")
 
 
+class TaskAssessmentDraft(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
+
+
+class TaskAssessmentSelection(TaskAssessmentDraft):
+    token: str = Field(min_length=1, max_length=200000)
+    points: int = Field(ge=1, le=100, strict=True)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+
+
 class ChatMessage(BaseModel):
     message: str
+    description: str | None = None
+    assessment: TaskAssessmentSelection | None = None
     user_ids: Optional[List[int]] = None
     due_date: Optional[datetime] = None
     competition_id: Optional[int] = None
@@ -40,6 +55,62 @@ class ChatMessage(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     task_created: TaskResponse | None = None
+
+
+def _task_assessment_key() -> str:
+    return f"{get_jwt_secret()}:task-assessment"
+
+
+@router.post("/manager/tasks/assessment")
+def preview_task_assessment(draft: TaskAssessmentDraft, current_user: dict = Depends(require_manager)):
+    if any(fragment in f"{draft.title} {draft.description}".lower() for fragment in _BANNED_FRAGMENTS):
+        raise HTTPException(status_code=400, detail="Сформулируйте задачу в рабочем контексте.")
+    try:
+        analysis = analyze_task(draft.title, draft.description)
+    except YandexRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="Слишком много запросов к AI. Повторите оценку позже.") from exc
+    except YandexAPIError as exc:
+        raise HTTPException(status_code=503, detail=f"Не удалось оценить задачу через AI. {exc}") from exc
+
+    if analysis.get("estimated_points") is None or analysis.get("is_meaningless"):
+        raise HTTPException(status_code=400, detail=analysis.get("explanation") or "Уточните постановку задачи.")
+    analysis["estimated_points"] = min(100, analysis["estimated_points"])
+    token = jwt.encode(
+        {
+            "actor_id": current_user["user"].id,
+            **draft.model_dump(),
+            "analysis": analysis,
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        },
+        _task_assessment_key(),
+        algorithm="HS256",
+    )
+    return {"analysis": analysis, "token": token}
+
+
+def _approved_task_response(selection: TaskAssessmentSelection, actor_id: int) -> dict:
+    invalid_detail = "Оценка устарела. Оцените название и описание заново."
+    try:
+        payload = jwt.decode(selection.token, _task_assessment_key(), algorithms=["HS256"], options={"require_exp": True})
+    except JWTError as exc:
+        raise HTTPException(status_code=400, detail=invalid_detail) from exc
+
+    if (payload.get("actor_id"), payload.get("title"), payload.get("description")) != (
+        actor_id, selection.title, selection.description,
+    ):
+        raise HTTPException(status_code=400, detail=invalid_detail)
+
+    analysis = payload["analysis"]
+    if selection.points != analysis["estimated_points"] and not selection.reason:
+        raise HTTPException(status_code=400, detail="Укажите причину корректировки баллов.")
+    return {
+        "reply": "",
+        "commands": [{"action": "create_task", "task_data": {
+            "title": selection.title,
+            "description": selection.description,
+            "ai_analysis_metadata": analysis,
+        }}],
+    }
 
 
 def _direct_task_mode() -> bool:
@@ -62,12 +133,14 @@ def _direct_task_title(message: str) -> str:
     return text.strip(" \t\r\n\"'«».,") or "Тестовая задача"
 
 
-def _direct_task_response(message: str) -> dict:
+def _direct_task_response(message: str, description: str) -> dict:
     title = _direct_task_title(message)
     evaluate = task_evaluation_enabled()
     task_data = {
         "title": title,
-        "description": f"Выполнить задачу «{title}»." if evaluate else f"Тестовая задача: {title}",
+        "description": description or (
+            f"Выполнить задачу «{title}»." if evaluate else f"Тестовая задача: {title}"
+        ),
         "status_code": "todo",
         "tags": [],
     }
@@ -79,13 +152,14 @@ def _direct_task_response(message: str) -> dict:
     }
 
 
-def _task_command_response(message: str, statuses: list[dict], tags: list[str]) -> dict:
+def _task_command_response(message: str, statuses: list[dict], tags: list[str], description: str) -> dict:
     if _direct_task_mode():
-        return _direct_task_response(message)
+        return _direct_task_response(message, description)
     return analyze_task_with_commands(
         user_message=message,
         available_statuses=statuses,
         available_tags=tags,
+        task_description=description,
     )
 
 
@@ -112,11 +186,19 @@ def chat_with_ai(
         user_ids_to_create = [actor.id]
 
     direct_mode = _direct_task_mode()
-    statuses = [] if direct_mode else [{"code": s.code, "name": s.name} for s in db.query(TaskStatus).all()]
-    tags = [] if direct_mode else [t.name for t in db.query(Tag).all()]
+    provided_description = (chat.description or "").strip()
 
     try:
-        ai_response = _task_command_response(chat.message, statuses, tags)
+        if chat.assessment is not None:
+            if not is_privileged:
+                raise HTTPException(status_code=403, detail="Корректировка оценки доступна руководителю и администратору.")
+            ai_response = _approved_task_response(chat.assessment, actor.id)
+        else:
+            statuses = [] if direct_mode else [{"code": s.code, "name": s.name} for s in db.query(TaskStatus).all()]
+            tags = [] if direct_mode else [t.name for t in db.query(Tag).all()]
+            ai_response = _task_command_response(chat.message, statuses, tags, provided_description)
+    except HTTPException:
+        raise
     except YandexRateLimitError as exc:
         raise HTTPException(
             status_code=429,
@@ -190,7 +272,7 @@ def chat_with_ai(
             ).strip()
         )
 
-    if normalized_desc == normalized_title and len(normalized_desc.split()) <= 3:
+    if chat.assessment is None and normalized_desc == normalized_title and len(normalized_desc.split()) <= 3:
         return ChatResponse(
             reply=(
                 ai_response.get("reply", "")
@@ -199,18 +281,18 @@ def chat_with_ai(
             ).strip()
         )
 
-    estimated_points = task_data.get("estimated_points", 50)
-    if estimated_points == 50 and "estimated_points" not in task_data:
+    ai_analysis = task_data.get("ai_analysis_metadata")
+    if ai_analysis is None and "estimated_points" not in task_data:
+        generate_details = direct_mode and not provided_description
         try:
             ai_analysis = analyze_task(
-                title, "" if direct_mode else description, generate_details=direct_mode
+                title, "" if generate_details else description, generate_details=generate_details
             )
             if ai_analysis.get("estimated_points") is None or ai_analysis.get("is_meaningless"):
                 return ChatResponse(
                     reply=f"Задача бессмысленна или неконкретна: {ai_analysis.get('explanation', 'Не удалось оценить задачу')}"
                 )
-            estimated_points = ai_analysis["estimated_points"]
-            if direct_mode:
+            if generate_details and "title" in ai_analysis:
                 title = ai_analysis["title"]
                 description = ai_analysis["description"]
                 if any(frag in title.lower() or frag in description.lower() for frag in _BANNED_FRAGMENTS):
@@ -225,9 +307,9 @@ def chat_with_ai(
                 status_code=503,
                 detail="Не удалось сформировать и оценить задачу через AI-сервис.",
             ) from exc
-    else:
+    elif ai_analysis is None:
         ai_analysis = {
-            "estimated_points": estimated_points,
+            "estimated_points": task_data["estimated_points"],
             "explanation": (
                 "Фиксированная оценка тестового режима"
                 if direct_mode
@@ -237,6 +319,9 @@ def chat_with_ai(
             "confidence": 1.0 if direct_mode else 0.8,
         }
 
+    original_points = ai_analysis["estimated_points"]
+    estimated_points = chat.assessment.points if chat.assessment else original_points
+    adjustment_reason = chat.assessment.reason if chat.assessment and estimated_points != original_points else None
     users = db.query(User).filter(User.id.in_(user_ids_to_create)).all()
     if len(users) != len(user_ids_to_create):
         return ChatResponse(reply="Один или несколько указанных пользователей не найдены.")
@@ -276,6 +361,7 @@ def chat_with_ai(
             title=title,
             description=description,
             estimated_points=estimated_points,
+            points_adjustment_reason=adjustment_reason,
             ai_analysis_metadata=ai_analysis,
             due_date=due_date,
             awarded_points=0,

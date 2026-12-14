@@ -11,7 +11,7 @@ import sys
 from sqlalchemy import inspect, text
 
 from auth import get_password_hash
-from database import Base, SEED_POLICIES, SEED_USERS
+from database import Base, SEED_POLICIES, SEED_USERS, migrate_task_points_adjustment
 from db import engine
 import moodle_activity  # noqa: F401 — registers the activity table in Base.metadata
 
@@ -45,6 +45,7 @@ def restore_snapshot():
     with engine.begin() as connection:
         connection.execute(text("SELECT pg_advisory_xact_lock(20811213)"))
         if inspect(connection).has_table("users"):
+            migrate_task_points_adjustment(connection)
             return
 
         Base.metadata.create_all(connection)

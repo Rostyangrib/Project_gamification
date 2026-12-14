@@ -1,0 +1,4 @@
+networks:
+  default:
+    name: game-industry_local
+    external: false

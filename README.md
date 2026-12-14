@@ -15,40 +15,57 @@ ABAC/Moodle API (`backend/app`) подключены к тому же объек
 
 ## Сборка и запуск в Docker
 
-1. Создайте каталог `shared` и скопируйте `.env.example` в `shared/.env`. Заполните пароли, ключи (`SECRET_KEY`, `MCP_INTERNAL_TOKEN`, `GRAFANA_INFINITY_KEY`, `GRAFANA_ADMIN_PASSWORD`) и параметры используемых интеграций.
-2. Для отдельной установки на Linux создайте внешнюю сеть:
+При первом запуске создайте каталог `shared`, скопируйте `.env.example` в `shared/.env` и задайте `POSTGRES_PASSWORD`, `SECRET_KEY`, `MCP_INTERNAL_TOKEN`, `GRAFANA_INFINITY_KEY`, `GRAFANA_ADMIN_PASSWORD` и параметры используемых интеграций.
+
+Запустите Docker Desktop и выполните из корня репозитория
+
+```powershell
+docker compose up -d --build
+```
+
+Compose прочитает `shared/.env` и создаст локальную сеть автоматически. Для просмотра логов используйте `docker compose logs -f`, для остановки – `docker compose down`.
+
+Сервисы после запуска
+
+- веб-приложение – `http://localhost:8080` (MCP-ассистент – `/assistant`, Swagger – `/docs`);
+- Grafana – `http://localhost:3001/grafana/`;
+- `mcp`, `ollama`, `db` доступны внутри сети Compose.
+
+Для работы MCP-ассистента один раз загрузите модель
+
+```powershell
+docker compose exec ollama ollama pull gemma4:e2b
+```
+
+### Запуск на сервере Linux
+
+1. Создайте внешнюю сеть:
 
    ```sh
    docker network create --subnet 172.30.71.0/24 game-industry_default
    ```
 
-3. Соберите и запустите сервисы через `compose.sh` (использует `compose.production.yml` и `shared/.env`):
+2. Соберите и запустите сервисы через `compose.sh` (использует `compose.production.yml` и `shared/.env`):
 
    ```sh
    ./compose.sh build db mcp web
    ./compose.sh up -d
    ```
 
-4. Для MCP загрузите модель в контейнер `ollama`:
+3. Для MCP загрузите модель в контейнер `ollama`:
 
    ```sh
    ./compose.sh exec ollama ollama pull gemma4:e2b
    ```
 
-Сервисы после запуска:
-
-- веб-приложение — `http://localhost:8080` (MCP-ассистент — `/assistant`, Swagger — `/docs`);
-- Grafana — `http://localhost:3001/grafana/`;
-- `mcp`, `ollama`, `db` не публикуют порты на хост.
-
-Файл `nginx.conf` содержит пример обратного прокси для веб-приложения, Grafana и отдельной установки Moodle. Для просмотра логов используйте `./compose.sh logs -f`, для остановки — `./compose.sh down`.
+Файл `nginx.conf` содержит пример обратного прокси для веб-приложения, Grafana и отдельной установки Moodle. Для просмотра логов используйте `./compose.sh logs -f`, для остановки – `./compose.sh down`.
 
 ## Разработка в Docker с автоматическим обновлением
 
 Для уже запущенного проекта используйте Docker Compose 2.24.4+ и выполните в PowerShell из корня репозитория
 
 ```powershell
-docker compose -p game-industry --env-file shared/.env -f compose.production.yml -f compose.dev.yml up -d --build --no-deps web frontend-dev
+docker compose -p game-industry --env-file shared/.env -f compose.production.yml -f compose.local.yml -f compose.dev.yml up -d --build --no-deps web frontend-dev
 ```
 
 Откройте [localhost:8080](http://localhost:8080/hr/staffing). Если вкладка уже открыта, один раз обновите её. Vite применяет изменения в `frontend/src` в браузере и передаёт запросы API в `web`. Uvicorn перезапускает приложение при сохранении подключённых Python-файлов. После перезапуска повторите запрос или обновите страницу, чтобы получить новые данные.
@@ -58,8 +75,8 @@ docker compose -p game-industry --env-file shared/.env -f compose.production.yml
 Чтобы вернуть обычную сборку на тот же порт, остановите Vite и пересоздайте только веб-сервис
 
 ```powershell
-docker compose -p game-industry --env-file shared/.env -f compose.production.yml -f compose.dev.yml stop frontend-dev
-docker compose -p game-industry --env-file shared/.env -f compose.production.yml up -d --build --no-deps web
+docker compose -p game-industry --env-file shared/.env -f compose.production.yml -f compose.local.yml -f compose.dev.yml stop frontend-dev
+docker compose up -d --build --no-deps web
 ```
 
 ## Общая база данных и авторизация

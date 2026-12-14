@@ -7,10 +7,11 @@ import re
 import threading
 import time
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
 import requests
 import urllib3
+from pydantic import BaseModel, Field, ValidationError
 
 
 class AIRateLimitError(Exception):
@@ -495,6 +496,23 @@ def direct_task_points() -> int:
         return 10
 
 
+class TaskComplexityFeatures(BaseModel):
+    active_minutes: int = Field(strict=True, ge=0)
+    stage_count: int = Field(strict=True, ge=1)
+    novelty_points: Literal[0, 5, 10, 15, 20]
+    dependency_count: int = Field(strict=True, ge=0)
+    risk_points: Literal[0, 5, 10, 15, 20]
+
+    def breakdown(self) -> dict[str, int]:
+        return {
+            "effort": max(1, min(20, (self.active_minutes + 59) // 60)),
+            "stages": min(20, 2 * (self.stage_count - 1)),
+            "novelty": self.novelty_points,
+            "dependencies": min(20, 4 * self.dependency_count),
+            "risk": self.risk_points,
+        }
+
+
 def analyze_task(title: str, description: str = "", *, generate_details: bool = False) -> Dict[str, Any]:
     """Оценивает сложность выполнения задачи с помощью AI."""
     provider = _resolve_provider()
@@ -506,37 +524,26 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
             "confidence": 1.0,
         }
 
-    system_prompt = f"""Ты — эксперт по оценке задач для геймификации.
-Оцени сложность ВЫПОЛНЕНИЯ задачи (не срочность и не важность!) по шкале от 1 до 100:
+    system_prompt = f"""Извлеки пять признаков работы для оценки сложности задачи. Итоговый балл рассчитывает сервер.
+Сохраняй явно указанные минуты, число этапов и число зависимостей. Срочность, важность и календарный дедлайн не повышают оценку.
+Для понятной задачи можно оценить активное время и этапы, если точные значения не указаны. Не выдумывай новизну, зависимости и риски без оснований в постановке.
 
-ВАЖНО: Если задача бессмысленна, неконкретна, состоит из случайных слов или не может быть выполнена — верни estimated_points: null (не число!).
+- active_minutes: целое число минут непосредственной работы. Исключи ожидание согласований, результатов и наступления срока.
+- stage_count: число последовательных этапов с отдельным проверяемым результатом. Минимум один этап. Повторения одного действия не образуют отдельные этапы.
+- novelty_points: 0 – знакомая работа или нет сведений о новизне; 5 – новая операция в знакомом инструменте; 10 – новый инструмент с готовой инструкцией; 15 – самостоятельное освоение нового инструмента или метода; 20 – новая предметная область с освоением инструментов и экспериментальной проверкой.
+- dependency_count: число отдельных внешних согласований, обязательных доступов и результатов смежных исполнителей. Каждую зависимость учитывай один раз. Внутренние этапы не считай зависимостями.
+- risk_points: выбери наивысший уровень, подтверждённый постановкой. 0 – ошибка исправляется в самом действии или последствия не указаны; 5 – повтор отдельного действия; 10 – переделка значимой части работы; 15 – возможен сбой общего рабочего процесса; 20 – риск для критичных данных или сервиса и нужен план восстановления.
 
-Критерии бессмысленной задачи:
-- Название состоит из случайных слов без логической связи (например: "крокодил лампа облако")
-- Формулировка не содержит конкретного действия (например: "сделать нормально все")
-- Задача физически невозможна или абсурдна (например: "разукрасить радугу радугой")
-- Из названия и описания невозможно понять, что нужно сделать. Если название содержит понятное действие и результат, его можно оценить без описания.
-
-Для осмысленных задач используй шкалу:
-- 1–20: можно сделать за 5–15 минут, не требует специальных знаний (например: «отправить отчёт», «купить молоко»)
-- 21–50: занимает 30+ минут или требует базовых профессиональных навыков (например: «написать отчёт», «настроить Wi-Fi»)
-- 51–80: требует анализа, проектирования или нескольких этапов (например: «разработать API», «провести A/B-тест»)
-- 81–100: сложный проект с неопределённостью, требует координации, экспертизы и/или инноваций
-
-Верни ТОЛЬКО корректный JSON в формате:
-Для осмысленной задачи:
+Верни только корректный JSON. Для выполнимой задачи:
 {{
-  "estimated_points": 42,
-  "explanation": "Краткое обоснование",
+  "features": {{"active_minutes": 130, "stage_count": 2, "novelty_points": 5, "dependency_count": 1, "risk_points": 0}},
+  "explanation": "Краткое обоснование признаков на русском языке",
   "confidence": 0.95
 }}
 
-Для бессмысленной задачи:
-{{
-  "estimated_points": null,
-  "explanation": "Задача бессмысленна: [причина]",
-  "confidence": 1.0
-}}
+Если работа невозможна или из постановки нельзя понять действие и результат, верни
+{{"features": null, "explanation": "Причина, по которой задачу нельзя оценить", "confidence": 1.0}}.
+Понятное название можно оценить и без описания.
 
 Примеры:
 {COMPLEXITY_EXAMPLES}"""
@@ -561,8 +568,9 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
             messages, temperature=0.2, max_tokens=2048, json_mode=True, provider=provider
         )
 
-        estimated_points = data.get("estimated_points")
-        if estimated_points is None:
+        if "features" not in data:
+            raise AIAPIError("AI-модель не вернула признаки сложности")
+        if data["features"] is None:
             return {
                 "estimated_points": None,
                 "explanation": str(data.get("explanation", "Задача бессмысленна")),
@@ -571,7 +579,11 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
                 "is_meaningless": True,
             }
 
-        points = max(1, min(100, int(estimated_points)))
+        try:
+            features = TaskComplexityFeatures.model_validate(data["features"])
+        except ValidationError as exc:
+            raise AIAPIError("AI-модель вернула некорректные признаки сложности") from exc
+        breakdown = features.breakdown()
         conf = max(0.0, min(1.0, float(data.get("confidence", 0.7))))
 
         details = {}
@@ -596,8 +608,10 @@ def analyze_task(title: str, description: str = "", *, generate_details: bool = 
 
         return {
             **details,
-            "estimated_points": points,
-            "explanation": str(data.get("explanation", "Оценка по умолчанию")),
+            "estimated_points": sum(breakdown.values()),
+            "features": features.model_dump(),
+            "breakdown": breakdown,
+            "explanation": str(data.get("explanation") or ""),
             "model_used": model_used,
             "confidence": conf,
         }
@@ -620,6 +634,8 @@ def analyze_task_with_commands(
     user_message: str,
     available_statuses: list = None,
     available_tags: list = None,
+    *,
+    task_description: str = "",
 ) -> dict:
     """Парсит естественный язык и преобразует его в команду создания задачи с оценкой сложности."""
     del available_statuses, available_tags
@@ -679,6 +695,9 @@ def analyze_task_with_commands(
 
 {TASK_EXAMPLES}"""
 
+    if task_description:
+        user_message = f"{user_message}\nОписание задачи: {task_description}"
+
     try:
         messages = [
             {"role": "system", "content": system_prompt},
@@ -696,7 +715,7 @@ def analyze_task_with_commands(
             if cmd.get("action") == "create_task":
                 task_data = cmd.get("task_data", {})
                 title = task_data.get("title", "")
-                description = task_data.get("description", "")
+                description = task_description or task_data.get("description", "")
                 complexity = analyze_task(title, description)
                 if complexity.get("estimated_points") is None or complexity.get("is_meaningless"):
                     return {
@@ -704,6 +723,8 @@ def analyze_task_with_commands(
                         "commands": [],
                     }
                 task_data["estimated_points"] = complexity["estimated_points"]
+                task_data["description"] = description
+                task_data["ai_analysis_metadata"] = complexity
                 valid_commands.append(cmd)
             else:
                 valid_commands.append(cmd)

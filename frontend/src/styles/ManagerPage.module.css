@@ -2040,6 +2040,18 @@
   box-shadow: var(--brand-ring);
 }
 
+.taskDescription {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 12px;
+  resize: vertical;
+}
+
+.taskLink:hover,
+.taskLink:focus-visible {
+  text-decoration: underline;
+}
+
 .dialogFieldset {
   margin: 0;
   padding: 16px;
@@ -2189,22 +2201,52 @@
   transform: scale(0.92);
 }
 
-.taskDraftInputsGrid {
+.taskAssessment {
   display: grid;
-  grid-template-columns: 1fr 180px;
   gap: 10px;
 }
 
-.miniAssigneesBox {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.taskAssessment > button {
+  justify-self: start;
 }
 
-.miniLabel {
-  font-size: 11px;
+.taskAssessment > button:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.taskAssessment > p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.taskAssessmentError {
+  color: var(--danger);
+}
+
+.taskPointsField {
+  align-items: center;
+  flex-flow: row wrap;
+  gap: 8px;
+}
+
+.taskPointsField input {
+  width: 84px;
+}
+
+.taskOptions {
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.taskOptions legend {
+  padding: 0 4px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .miniTagsWrap {
@@ -2362,9 +2404,6 @@
     width: 100%;
   }
   .formGridRow {
-    grid-template-columns: 1fr;
-  }
-  .taskDraftInputsGrid {
     grid-template-columns: 1fr;
   }
 }

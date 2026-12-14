@@ -173,6 +173,7 @@ class TaskResponse(BaseModel):
     description: Optional[str]
     ai_analysis_metadata: Optional[dict]
     estimated_points: int
+    points_adjustment_reason: Optional[str] = None
     awarded_points: int
     due_date: Optional[datetime]
     completed_at: Optional[datetime]

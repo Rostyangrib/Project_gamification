@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { ChevronIcon } from '../components/DashboardIcons.jsx';
+import TaskComplexity from '../components/TaskComplexity.jsx';
 import styles from '../styles/TaskDetailsPage.module.css';
 
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short' });
@@ -43,7 +44,7 @@ export default function TaskDetailsPage() {
 
   return (
     <main className={styles.page}>
-      <button className={styles.back} onClick={() => navigate(-1)}><ChevronIcon direction="left" size={19}/>Назад к календарю</button>
+      <button className={styles.back} onClick={() => navigate(-1)}><ChevronIcon direction="left" size={19}/>Назад</button>
       <article className={styles.card}>
         {loading ? <div className={styles.state}>Загрузка задания…</div> : error ? <div className={`${styles.state} ${styles.error}`} role="alert">{error}</div> : <>
           <div className={styles.header}><div><h1 className="platform-page-title">{task.title}</h1></div><span className={styles.status}>{status?.name || 'Статус не указан'}</span></div>
@@ -53,6 +54,15 @@ export default function TaskDetailsPage() {
             <div><dt>Тип</dt><dd>{task.tags?.map((tag) => tag.name).join(', ') || 'Индивидуальное задание'}</dd></div>
           </dl>
           <section><h2>Описание</h2><p>{task.description || 'Описание задания не добавлено.'}</p></section>
+          {task.ai_analysis_metadata?.breakdown && (
+            <div className={styles.complexity}><TaskComplexity analysis={task.ai_analysis_metadata} /></div>
+          )}
+          {task.points_adjustment_reason && (
+            <section>
+              <h2>Причина корректировки баллов</h2>
+              <p>{task.points_adjustment_reason}</p>
+            </section>
+          )}
         </>}
       </article>
     </main>

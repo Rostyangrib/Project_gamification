@@ -56,7 +56,8 @@ def test_gigachat_ultra_oauth_caching_and_task_evaluation(monkeypatch):
                                 "```json\n"
                                 '{"title": "Настроить резервное копирование БД", '
                                 '"description": "Настроить ежедневный бэкап PostgreSQL и проверить восстановление.", '
-                                '"estimated_points": 65, '
+                                '"features": {"active_minutes": 600, "stage_count": 9, "novelty_points": 15, '
+                                '"dependency_count": 1, "risk_points": 20}, '
                                 '"explanation": "Требует проектирования и проверки восстановления", '
                                 '"confidence": 0.92}\n'
                                 "```"
@@ -119,7 +120,11 @@ def test_gigachat_refreshes_expired_token_on_401(monkeypatch):
                     {
                         "message": {
                             "role": "assistant",
-                            "content": '{"estimated_points": 25, "explanation": "Стандартная задача", "confidence": 0.9}',
+                            "content": (
+                                '{"features": {"active_minutes": 360, "stage_count": 6, "novelty_points": 5, '
+                                '"dependency_count": 1, "risk_points": 0}, '
+                                '"explanation": "Стандартная задача", "confidence": 0.9}'
+                            ),
                         }
                     }
                 ]
@@ -155,7 +160,7 @@ def test_gigachat_meaningless_and_rate_limit_and_disabled_mode(monkeypatch):
                     {
                         "message": {
                             "role": "assistant",
-                            "content": '{"estimated_points": null, "explanation": "Набор случайных слов", "confidence": 1.0}',
+                            "content": '{"features": null, "explanation": "Набор случайных слов", "confidence": 1.0}',
                         }
                     }
                 ]

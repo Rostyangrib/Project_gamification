@@ -26,6 +26,9 @@ services:
       DB_PASSWORD: demo
       INIT_DB: "false"
       TASK_CREATION_MODE: direct
+      TASK_EVALUATION_MODE: ${TASK_EVALUATION_MODE:-direct}
+      GIGACHAT_AUTH_KEY: ${GIGACHAT_AUTH_KEY:-}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
     ports:
       - "127.0.0.1:${DEMO_PORT:-8081}:8000"
     depends_on:

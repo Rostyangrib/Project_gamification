@@ -16,6 +16,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, declarative_base, relationship
 
 from auth import get_password_hash
@@ -230,6 +231,7 @@ class Task(Base):
     description = Column(Text)
     ai_analysis_metadata = Column(JSON)
     estimated_points = Column(Integer, default=0)
+    points_adjustment_reason = Column(Text)
     awarded_points = Column(Integer, default=0)
     due_date = Column(DateTime)
     completed_at = Column(DateTime)
@@ -1129,10 +1131,16 @@ def _configure_overdue_job(db: Session) -> None:
     db.commit()
 
 
+def migrate_task_points_adjustment(connection: Connection) -> None:
+    connection.execute(text("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS points_adjustment_reason TEXT"))
+
+
 def init_db() -> None:
     import moodle_activity  # noqa: F401 — регистрирует таблицу moodle_activity_completions в Base.metadata
 
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        migrate_task_points_adjustment(connection)
     with Session(engine) as db:
         _migrate_merged_users(db)
         _migrate_hr_analytics(db)
