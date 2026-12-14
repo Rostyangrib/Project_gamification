@@ -4771,6 +4771,116 @@
   gap: 10px;
 }
 
+.roadmapModalWide {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.roadmapAiSection {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.roadmapAiHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.roadmapAiHeader strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.roadmapAiHint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.roadmapAiTaskList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.roadmapAiTaskCard,
+.roadmapAiSavedBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.roadmapAiSavedHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.roadmapAiTaskTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.roadmapAiTaskTitle span {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.roadmapAiTaskTitle small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.roadmapAiBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.roadmapAiBoxTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.roadmapAiResult {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.roadmapAiError {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--red);
+  background: var(--red-soft);
+}
+
 /* История маршрутов и требования должности сотрудника */
 .roadmapHistorySection {
   margin-top: 12px;

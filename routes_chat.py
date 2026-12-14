@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from auth import get_jwt_secret
 from database import Competition, Tag, Task, TaskStatus, TaskStatusHistory, TaskTag, User
 from db import get_db
-from dependencies import get_current_user, require_manager
+from dependencies import get_current_user, require_management_or_hr, require_manager
 from mail_yc_function import schedule_task_assigned_email
 from ml.ai_analyzer import (
     YandexAPIError,
@@ -62,7 +62,7 @@ def _task_assessment_key() -> str:
 
 
 @router.post("/manager/tasks/assessment")
-def preview_task_assessment(draft: TaskAssessmentDraft, current_user: dict = Depends(require_manager)):
+def preview_task_assessment(draft: TaskAssessmentDraft, current_user: dict = Depends(require_management_or_hr)):
     if any(fragment in f"{draft.title} {draft.description}".lower() for fragment in _BANNED_FRAGMENTS):
         raise HTTPException(status_code=400, detail="Сформулируйте задачу в рабочем контексте.")
     try:
@@ -88,7 +88,7 @@ def preview_task_assessment(draft: TaskAssessmentDraft, current_user: dict = Dep
     return {"analysis": analysis, "token": token}
 
 
-def _approved_task_response(selection: TaskAssessmentSelection, actor_id: int) -> dict:
+def verify_task_assessment_selection(selection: TaskAssessmentSelection, actor_id: int) -> tuple[dict, int, str | None]:
     invalid_detail = "Оценка устарела. Оцените название и описание заново."
     try:
         payload = jwt.decode(selection.token, _task_assessment_key(), algorithms=["HS256"], options={"require_exp": True})
@@ -103,6 +103,12 @@ def _approved_task_response(selection: TaskAssessmentSelection, actor_id: int) -
     analysis = payload["analysis"]
     if selection.points != analysis["estimated_points"] and not selection.reason:
         raise HTTPException(status_code=400, detail="Укажите причину корректировки баллов.")
+    adjustment_reason = selection.reason if selection.points != analysis["estimated_points"] else None
+    return analysis, selection.points, adjustment_reason
+
+
+def _approved_task_response(selection: TaskAssessmentSelection, actor_id: int) -> dict:
+    analysis, _, _ = verify_task_assessment_selection(selection, actor_id)
     return {
         "reply": "",
         "commands": [{"action": "create_task", "task_data": {

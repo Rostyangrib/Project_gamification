@@ -86,5 +86,32 @@ export const filterCompetitionTasks = (tasks, competitionId) => {
   );
 };
 
+export const filterDashboardTasks = (
+  tasks,
+  { competitionFilter = 'all', statusFilter = 'all', tagFilter = 'all' } = {}
+) => {
+  return (tasks || []).filter((task) => {
+    if (competitionFilter === 'personal') {
+      if (task.competition_id != null) return false;
+    } else if (competitionFilter !== 'all' && competitionFilter !== '' && competitionFilter != null) {
+      const targetId = Number(competitionFilter);
+      if (!Number.isFinite(targetId) || task.competition_id == null || Number(task.competition_id) !== targetId) {
+        return false;
+      }
+    }
+
+    if (statusFilter !== 'all' && statusFilter !== '' && statusFilter != null) {
+      if (String(task.status_id) !== String(statusFilter)) return false;
+    }
+
+    if (tagFilter !== 'all' && tagFilter !== '' && tagFilter != null) {
+      const hasTag = (task.tags || []).some((tag) => String(tag.id) === String(tagFilter));
+      if (!hasTag) return false;
+    }
+
+    return true;
+  });
+};
+
 export const leaderboardPath = (competitionId) => `/leaderboards?competitionId=${encodeURIComponent(competitionId)}`;
 export const taskPath = (taskId) => `/tasks/${encodeURIComponent(taskId)}`;

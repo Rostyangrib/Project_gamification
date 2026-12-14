@@ -7,7 +7,7 @@ import {
   competitionProgress,
   competitionState,
   countdownParts,
-  filterCompetitionTasks,
+  filterDashboardTasks,
   leaderboardPath,
   localDateKey,
   padNumber,
@@ -82,8 +82,23 @@ function Countdown({ endDate, state }) {
   );
 }
 
-function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, onComplete, isCompleting, panelError }) {
+function TaskPanel({
+  date,
+  task,
+  dayTasks,
+  statuses,
+  competitions,
+  hasActiveFilters,
+  onResetFilters,
+  onSelect,
+  onClose,
+  onOpen,
+  onComplete,
+  isCompleting,
+  panelError,
+}) {
   const status = statuses.get(String(task?.status_id));
+  const taskCompetition = task?.competition_id != null ? competitions.get(String(task.competition_id)) : null;
   const points = task?.estimated_points;
   const hasPoints = Number.isFinite(points);
   const statusCode = normalizeTaskStatusCode(status?.code);
@@ -110,7 +125,15 @@ function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, 
       </div>
 
       {!dayTasks.length ? (
-        <div className={styles.emptyPanel}><span>На этот день заданий нет</span><p>Выберите другую дату в календаре.</p></div>
+        <div className={styles.emptyPanel}>
+          <span>{hasActiveFilters ? 'По выбранным фильтрам заданий нет' : 'На этот день заданий нет'}</span>
+          <p>{hasActiveFilters ? 'Измените параметры фильтра или выберите другую дату в календаре.' : 'Выберите другую дату в календаре.'}</p>
+          {hasActiveFilters && (
+            <button type="button" className={styles.resetFiltersButton} onClick={onResetFilters}>
+              Сбросить фильтры
+            </button>
+          )}
+        </div>
       ) : (
         <>
           <article className={styles.taskDetails}>
@@ -123,8 +146,9 @@ function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, 
             <div className={hasPoints ? styles.taskMetadataWithPoints : styles.taskMetadata}>
               <dl>
                 <div><dt>Статус</dt><dd><span className={styles.statusChip} style={statusCssVariables}>{status?.name || 'Не указан'}</span></dd></div>
+                <div><dt>Соревнование</dt><dd>{taskCompetition?.title || 'Вне соревнования'}</dd></div>
                 <div><dt>Срок выполнения</dt><dd>{task.due_date ? `${formatDate(task.due_date)}, ${formatTime(task.due_date)}` : 'Не указан'}</dd></div>
-                <div><dt>Тип</dt><dd>{task.tags?.[0]?.name || 'Индивидуальное задание'}</dd></div>
+                <div><dt>Тип</dt><dd>{task.tags?.length ? task.tags.map((t) => t.name).join(', ') : 'Индивидуальное задание'}</dd></div>
               </dl>
               {hasPoints && (
                 <span className={styles.taskPoints} title="Оценка задачи">
@@ -171,9 +195,15 @@ function TaskPanel({ date, task, dayTasks, statuses, onSelect, onClose, onOpen, 
               {dayTasks.filter((item) => item.id !== task.id).map((item) => {
                 const itemStatus = statuses.get(String(item.status_id));
                 const itemStatusStyle = getCalendarStatusStyle(itemStatus?.code);
+                const itemComp = item.competition_id != null ? competitions.get(String(item.competition_id)) : null;
                 return (
                   <button key={item.id} onClick={() => onSelect(item.id)}>
-                    <span className={styles.otherDot} style={{ '--status-dot': itemStatusStyle.dot }}/><span><strong>{item.title}</strong><small>{formatTime(item.due_date)}</small></span><ChevronIcon size={18}/>
+                    <span className={styles.otherDot} style={{ '--status-dot': itemStatusStyle.dot }}/>
+                    <span>
+                      <strong>{item.title}</strong>
+                      <small>{formatTime(item.due_date)} · {itemComp?.title || 'Вне соревнования'}</small>
+                    </span>
+                    <ChevronIcon size={18}/>
                   </button>
                 );
               })}
@@ -197,7 +227,9 @@ export default function UserDashboard() {
   const [tasks, setTasks] = useState([]);
   const [statuses, setStatuses] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
+  const [competitionFilter, setCompetitionFilter] = useState('all');
   const [filter, setFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState('all');
   const [selectedDateKey, setSelectedDateKey] = useState(() => localDateKey(today));
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -247,13 +279,33 @@ export default function UserDashboard() {
   }, [selectedCompetitionId]);
 
   const competition = competitions.find((item) => Number(item.id) === Number(selectedCompetitionId)) || null;
-  const competitionTasks = useMemo(() => {
-    const compTasks = filterCompetitionTasks(tasks, selectedCompetitionId);
-    const personalTasks = (tasks || []).filter((task) => task.competition_id == null);
-    return [...compTasks, ...personalTasks];
-  }, [tasks, selectedCompetitionId]);
+  const competitionMap = useMemo(
+    () => new Map(competitions.map((item) => [String(item.id), item])),
+    [competitions],
+  );
   const statusMap = useMemo(() => new Map(statuses.map((status) => [String(status.id), status])), [statuses]);
-  const filteredTasks = useMemo(() => competitionTasks.filter((task) => filter === 'all' || String(task.status_id) === filter), [competitionTasks, filter]);
+  const availableTags = useMemo(() => {
+    const byId = new Map();
+    for (const task of tasks || []) {
+      for (const tag of task.tags || []) {
+        if (tag?.id != null && !byId.has(String(tag.id))) {
+          byId.set(String(tag.id), tag);
+        }
+      }
+    }
+    return [...byId.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
+  }, [tasks]);
+  const hasPersonalTasks = useMemo(() => (tasks || []).some((task) => task.competition_id == null), [tasks]);
+  const hasActiveFilters = competitionFilter !== 'all' || filter !== 'all' || tagFilter !== 'all';
+  const resetCalendarFilters = () => {
+    setCompetitionFilter('all');
+    setFilter('all');
+    setTagFilter('all');
+  };
+  const filteredTasks = useMemo(
+    () => filterDashboardTasks(tasks, { competitionFilter, statusFilter: filter, tagFilter }),
+    [tasks, competitionFilter, filter, tagFilter],
+  );
   const tasksByDate = useMemo(() => filteredTasks.reduce((result, task) => {
     const key = taskDate(task); if (!key) return result;
     if (!result[key]) result[key] = [];
@@ -266,7 +318,7 @@ export default function UserDashboard() {
   const dayTasks = selectedDateKey ? (tasksByDate[selectedDateKey] || []) : [];
   const selectedTask = dayTasks.find((task) => task.id === selectedTaskId) || dayTasks[0] || null;
 
-  useEffect(() => { setSelectedTaskId(dayTasks[0]?.id || null); }, [selectedDateKey, filter, selectedCompetitionId]);
+  useEffect(() => { setSelectedTaskId(dayTasks[0]?.id || null); }, [selectedDateKey, competitionFilter, filter, tagFilter]);
 
   useEffect(() => {
     setPanelError('');
@@ -277,8 +329,10 @@ export default function UserDashboard() {
     setCompletingTaskId(taskToComplete.id);
     setPanelError('');
     try {
-      if (taskToComplete.competition_id != null && competition?.start_date) {
-        const startDate = new Date(competition.start_date);
+      const taskCompetition =
+        taskToComplete.competition_id != null ? competitionMap.get(String(taskToComplete.competition_id)) : null;
+      if (taskToComplete.competition_id != null && taskCompetition?.start_date) {
+        const startDate = new Date(taskCompetition.start_date);
         if (new Date() < startDate) {
           const formattedDate = new Intl.DateTimeFormat('ru-RU', {
             day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
@@ -366,7 +420,46 @@ export default function UserDashboard() {
               <button onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); setSelectedDateKey(localDateKey(now)); }}>Сегодня</button>
               <button aria-label="Следующий месяц" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}><ChevronIcon size={20}/></button>
             </div>
-            <select aria-label="Фильтр заданий" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">Все задания</option>{statuses.map((status) => <option key={status.id} value={status.id}>{status.name}</option>)}</select>
+            <div className={styles.calendarFilters}>
+              <select
+                aria-label="Фильтр по соревнованию"
+                value={competitionFilter}
+                onChange={(event) => setCompetitionFilter(event.target.value)}
+              >
+                <option value="all">Все соревнования</option>
+                {competitions.map((item) => (
+                  <option key={item.id} value={String(item.id)}>{item.title}</option>
+                ))}
+                {hasPersonalTasks && <option value="personal">Вне соревнований / адаптация</option>}
+              </select>
+              <select
+                aria-label="Фильтр по статусу"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              >
+                <option value="all">Все статусы</option>
+                {statuses.map((status) => (
+                  <option key={status.id} value={String(status.id)}>{status.name}</option>
+                ))}
+              </select>
+              {availableTags.length > 0 && (
+                <select
+                  aria-label="Фильтр по тегу"
+                  value={tagFilter}
+                  onChange={(event) => setTagFilter(event.target.value)}
+                >
+                  <option value="all">Все теги</option>
+                  {availableTags.map((tag) => (
+                    <option key={tag.id} value={String(tag.id)}>{tag.name}</option>
+                  ))}
+                </select>
+              )}
+              {hasActiveFilters && (
+                <button type="button" className={styles.resetFiltersButton} onClick={resetCalendarFilters}>
+                  Сбросить
+                </button>
+              )}
+            </div>
           </div>
           <div className={styles.calendarGrid}>
             {weekdays.map((day) => <div className={styles.weekday} key={day}>{day}</div>)}
@@ -394,7 +487,21 @@ export default function UserDashboard() {
                     {cellTasks.slice(0, 2).map((task) => {
                       const status = statusMap.get(String(task.status_id));
                       const statusStyle = getCalendarStatusStyle(status?.code);
-                      return <span key={task.id} role="button" tabIndex={0} className={styles.event} style={{ '--event-bg': statusStyle.background, '--event-dark-bg': statusStyle.darkBackground, '--event-dot': statusStyle.dot }} onClick={(event) => { event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); } }}><i/>{task.title}</span>;
+                      const taskComp = task.competition_id != null ? competitionMap.get(String(task.competition_id)) : null;
+                      return (
+                        <span
+                          key={task.id}
+                          role="button"
+                          tabIndex={0}
+                          className={styles.event}
+                          title={`${task.title} — ${taskComp?.title || 'Вне соревнования'}`}
+                          style={{ '--event-bg': statusStyle.background, '--event-dark-bg': statusStyle.darkBackground, '--event-dot': statusStyle.dot }}
+                          onClick={(event) => { event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); }}
+                          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setSelectedDateKey(cell.key); setSelectedTaskId(task.id); } }}
+                        >
+                          <i/>{task.title}
+                        </span>
+                      );
                     })}
                     {cellTasks.length > 2 && <small>+{cellTasks.length - 2} ещё</small>}
                   </span>
@@ -409,6 +516,9 @@ export default function UserDashboard() {
             task={selectedTask}
             dayTasks={dayTasks}
             statuses={statusMap}
+            competitions={competitionMap}
+            hasActiveFilters={hasActiveFilters}
+            onResetFilters={resetCalendarFilters}
             onSelect={setSelectedTaskId}
             onClose={() => { setSelectedDateKey(null); setSelectedTaskId(null); }}
             onOpen={(id) => navigate(taskPath(id))}

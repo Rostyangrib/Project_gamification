@@ -2,14 +2,22 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 PlanStatusLiteral = Literal["draft", "active", "completed", "archived"]
 PlanPhaseLiteral = Literal["documents", "theory", "practice", "mentorship"]
 PlanItemTypeLiteral = Literal["document", "moodle_course", "project_task", "experience"]
 PlanItemStatusLiteral = Literal["pending", "in_progress", "completed", "skipped"]
+
+
+class RoadmapTaskAssessmentSelection(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
+    token: str = Field(min_length=1, max_length=200000)
+    points: int = Field(ge=1, le=100, strict=True)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
 
 
 class RoadmapItemInput(BaseModel):
@@ -32,6 +40,8 @@ class RoadmapItemInput(BaseModel):
     moodle_course_name: Optional[str] = Field(default=None, max_length=500)
     mentor_id: Optional[int] = Field(default=None, ge=1)
     notes: str = ""
+    create_task: bool = True
+    assessment: Optional[RoadmapTaskAssessmentSelection] = None
 
     @model_validator(mode="after")
     def validate_item(self) -> "RoadmapItemInput":
@@ -83,6 +93,7 @@ class RoadmapActivateRequest(BaseModel):
     enrol_moodle: bool = True
     assign_to_role: bool = True
     send_email: bool = True
+    task_assessments: dict[int, RoadmapTaskAssessmentSelection] = Field(default_factory=dict)
 
 
 class RoadmapItemPatchRequest(BaseModel):
@@ -93,6 +104,7 @@ class RoadmapItemPatchRequest(BaseModel):
     mentor_id: Optional[int] = Field(default=None, ge=1)
     notes: Optional[str] = None
     status: Optional[PlanItemStatusLiteral] = None
+    assessment: Optional[RoadmapTaskAssessmentSelection] = None
 
     @model_validator(mode="after")
     def validate_patch(self) -> "RoadmapItemPatchRequest":

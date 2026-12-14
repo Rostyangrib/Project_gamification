@@ -247,6 +247,14 @@ export default function RoadmapTimeline({
                               +{item.points} б.
                             </span>
                           ) : null}
+                          {item.linked_task_id && Number.isFinite(item.linked_task_estimated_points) && (
+                            <span
+                              className={`${styles.roadmapInlineTag} ${styles.tabular}`}
+                              title="Баллы задачи в календаре (оценка ИИ)"
+                            >
+                              Задача: {item.linked_task_estimated_points} б.
+                            </span>
+                          )}
                           {item.is_optional_competency && (
                             <span className={styles.roadmapInlineTag}>Желательная</span>
                           )}

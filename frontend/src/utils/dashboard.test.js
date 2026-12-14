@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCalendarGrid, competitionProgress, competitionState, countdownParts, filterCompetitionTasks, leaderboardPath, localDateKey, pluralize, pluralizeWord, taskPath } from './dashboard.js';
+import { buildCalendarGrid, competitionProgress, competitionState, countdownParts, filterCompetitionTasks, filterDashboardTasks, leaderboardPath, localDateKey, pluralize, pluralizeWord, taskPath } from './dashboard.js';
 
 test('calendar grid contains six complete weeks and adjacent-month days', () => {
   const grid = buildCalendarGrid(new Date(2025, 2, 1));
@@ -18,6 +18,25 @@ test('competition selection filters related tasks', () => {
   assert.deepEqual(filterCompetitionTasks(tasks, '2'), [tasks[0]]);
   assert.deepEqual(filterCompetitionTasks(tasks, ''), []);
   assert.deepEqual(filterCompetitionTasks(tasks, null), []);
+});
+
+test('cross-competition dashboard filters support all, single competition, personal, status, and tag', () => {
+  const tasks = [
+    { id: 1, competition_id: 2, status_id: 1, tags: [{ id: 10, name: 'HardSkills' }] },
+    { id: 2, competition_id: 3, status_id: 4, tags: [{ id: 11, name: 'SoftSkills' }] },
+    { id: 3, competition_id: null, status_id: 1, tags: [] },
+  ];
+
+  assert.deepEqual(filterDashboardTasks(tasks), tasks);
+  assert.deepEqual(filterDashboardTasks(tasks, { competitionFilter: '2' }), [tasks[0]]);
+  assert.deepEqual(filterDashboardTasks(tasks, { competitionFilter: '3' }), [tasks[1]]);
+  assert.deepEqual(filterDashboardTasks(tasks, { competitionFilter: 'personal' }), [tasks[2]]);
+  assert.deepEqual(filterDashboardTasks(tasks, { statusFilter: '1' }), [tasks[0], tasks[2]]);
+  assert.deepEqual(filterDashboardTasks(tasks, { tagFilter: '10' }), [tasks[0]]);
+  assert.deepEqual(
+    filterDashboardTasks(tasks, { competitionFilter: 'all', statusFilter: '1', tagFilter: '10' }),
+    [tasks[0]],
+  );
 });
 
 test('competition progress and states handle boundaries', () => {

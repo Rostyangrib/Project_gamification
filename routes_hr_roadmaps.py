@@ -37,7 +37,9 @@ from hr_roadmap_service import (
     update_plan_completion_state,
 )
 from mail_yc_function import schedule_roadmap_activated_email
+from ml.ai_analyzer import YandexAPIError, YandexRateLimitError, analyze_task
 from moodle_api import enrol_user_in_moodle_course, moodle_sync_enabled
+from routes_chat import verify_task_assessment_selection
 from routes_hr_staffing import (
     _can_manager_view_user,
     _managed_department_ids,
@@ -49,6 +51,7 @@ from schemas_hr_roadmaps import (
     RoadmapItemInput,
     RoadmapItemPatchRequest,
     RoadmapPreviewRequest,
+    RoadmapTaskAssessmentSelection,
     RoadmapUpdateRequest,
 )
 
@@ -231,6 +234,9 @@ def _serialize_plan_item(
         "linked_task_title": linked_task.title if linked_task else None,
         "linked_task_status": linked_task_status,
         "linked_task_status_name": linked_task_status_name,
+        "linked_task_estimated_points": linked_task.estimated_points if linked_task else None,
+        "linked_task_ai_analysis": linked_task.ai_analysis_metadata if linked_task else None,
+        "linked_task_points_adjustment_reason": linked_task.points_adjustment_reason if linked_task else None,
         "mentor_id": item.mentor_id,
         "mentor_name": _user_display_name(item.mentor) if item.mentor else None,
         "confirmed_by_id": item.confirmed_by_id,
@@ -772,6 +778,138 @@ def update_roadmap(
     return _serialize_plan_detail(db, loaded)
 
 
+def _build_roadmap_task_description(
+    plan_title: str | None,
+    competency_name: str | None,
+    item_description: str | None,
+) -> str:
+    desc_parts = [item_description.strip()] if item_description and item_description.strip() else []
+    if plan_title and plan_title.strip():
+        desc_parts.append(f"Карта развития: {plan_title.strip()}")
+    if competency_name and competency_name.strip():
+        desc_parts.append(f"Компетенция: {competency_name.strip()}")
+    return "\n".join(desc_parts)
+
+
+def _evaluate_roadmap_task(
+    *,
+    title: str,
+    description: str,
+    fallback_points: int,
+    assessment: RoadmapTaskAssessmentSelection | None = None,
+    actor_id: int | None = None,
+) -> tuple[int, dict[str, Any], str | None, str | None, str]:
+    """Оценивает практическую задачу карты развития через ИИ или проверяет готовую оценку.
+
+    Возвращает кортеж (estimated_points, ai_analysis_metadata, points_adjustment_reason, warning, final_description).
+    """
+    clean_title = title.strip()[:255]
+    clean_description = description.strip()
+
+    if assessment is not None:
+        if actor_id is None:
+            raise HTTPException(status_code=400, detail="Не удалось подтвердить автора оценки задачи")
+        analysis, points, adjustment_reason = verify_task_assessment_selection(assessment, actor_id)
+        if assessment.title != clean_title:
+            raise HTTPException(
+                status_code=400,
+                detail="Оценка устарела. Оцените название и описание задачи заново.",
+            )
+        return points, analysis, adjustment_reason, None, assessment.description
+
+    try:
+        analysis = analyze_task(clean_title, clean_description)
+    except YandexRateLimitError as exc:
+        warning = f"Задача «{clean_title}»: превышен лимит запросов к AI, назначена базовая оценка ({fallback_points} б.)."
+        metadata = {
+            "estimated_points": fallback_points,
+            "explanation": f"AI-сервис временно перегружен ({exc}). Назначена базовая оценка.",
+            "model_used": "fallback",
+            "confidence": 0.0,
+        }
+        return fallback_points, metadata, None, warning, clean_description
+    except YandexAPIError as exc:
+        warning = f"Задача «{clean_title}»: AI-сервис недоступен, назначена базовая оценка ({fallback_points} б.)."
+        metadata = {
+            "estimated_points": fallback_points,
+            "explanation": f"AI-сервис недоступен ({exc}). Назначена базовая оценка.",
+            "model_used": "fallback",
+            "confidence": 0.0,
+        }
+        return fallback_points, metadata, None, warning, clean_description
+
+    if analysis.get("estimated_points") is None or analysis.get("is_meaningless"):
+        reason = analysis.get("explanation") or "Уточните постановку задачи"
+        warning = f"Задача «{clean_title}»: AI не смог оценить постановку ({reason}), назначена базовая оценка ({fallback_points} б.)."
+        metadata = {
+            **analysis,
+            "estimated_points": fallback_points,
+        }
+        return fallback_points, metadata, None, warning, clean_description
+
+    est_points = max(1, min(100, int(analysis["estimated_points"])))
+    ai_metadata = {**analysis, "estimated_points": est_points}
+    return est_points, ai_metadata, None, None, clean_description
+
+
+def _get_or_create_todo_status(db: Session) -> TaskStatus:
+    todo_status = db.query(TaskStatus).filter(TaskStatus.code == "todo").first()
+    if todo_status is None:
+        todo_status = TaskStatus(code="todo", name="К выполнению")
+        db.add(todo_status)
+        db.flush()
+    return todo_status
+
+
+def _create_linked_task_for_item(
+    db: Session,
+    *,
+    plan: DevelopmentPlan,
+    item: DevelopmentPlanItem,
+    actor_id: int,
+    todo_status: TaskStatus,
+    assessment: RoadmapTaskAssessmentSelection | None = None,
+) -> tuple[Task, str | None]:
+    due_dt = datetime(item.due_date.year, item.due_date.month, item.due_date.day, 18, 0, 0)
+    fallback_points = max(10, int(item.points) * 5 if item.points else 20)
+    task_title = item.title.strip()[:255]
+    task_description = _build_roadmap_task_description(plan.title, item.competency_name, item.description)
+
+    est_points, ai_metadata, adjustment_reason, warning, final_description = _evaluate_roadmap_task(
+        title=task_title,
+        description=task_description,
+        fallback_points=fallback_points,
+        assessment=assessment,
+        actor_id=actor_id,
+    )
+
+    task = Task(
+        user_id=plan.user_id,
+        status_id=todo_status.id,
+        title=task_title,
+        description=final_description,
+        estimated_points=est_points,
+        points_adjustment_reason=adjustment_reason,
+        ai_analysis_metadata=ai_metadata,
+        awarded_points=0,
+        due_date=due_dt,
+        is_archived=False,
+    )
+    db.add(task)
+    db.flush()
+    item.linked_task_id = task.id
+    db.add(
+        TaskStatusHistory(
+            task_id=task.id,
+            from_status_id=None,
+            to_status_id=todo_status.id,
+            due_date_snapshot=task.due_date,
+            changed_by_id=actor_id,
+        )
+    )
+    return task, warning
+
+
 @router.post("/hr/roadmaps/{plan_id}/activate")
 def activate_roadmap(
     plan_id: int,
@@ -792,6 +930,20 @@ def activate_roadmap(
     user = plan.user
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сотрудник не найден")
+
+    # Предварительно проверяем переданные AI-оценки до изменения состояния карты
+    if opts.create_tasks and opts.task_assessments:
+        items_by_id = {it.id: it for it in (plan.items or [])}
+        for item_id, sel in opts.task_assessments.items():
+            target_item = items_by_id.get(item_id)
+            if target_item is None or target_item.item_type != "project_task":
+                continue
+            verify_task_assessment_selection(sel, actor.id)
+            if sel.title != target_item.title.strip()[:255]:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Оценка устарела. Оцените название и описание задачи заново.",
+                )
 
     assigned_to_role = False
     if opts.assign_to_role and plan.target_role is not None and user.staffing_role_id != plan.target_role_id:
@@ -825,47 +977,26 @@ def activate_roadmap(
     tasks_created = 0
     moodle_enrolled = 0
     moodle_warnings: list[str] = []
+    task_warnings: list[str] = []
 
-    todo_status = db.query(TaskStatus).filter(TaskStatus.code == "todo").first()
-    if todo_status is None and opts.create_tasks:
-        todo_status = TaskStatus(code="todo", name="К выполнению")
-        db.add(todo_status)
-        db.flush()
+    todo_status = _get_or_create_todo_status(db) if opts.create_tasks else None
 
     for item in plan.items or []:
         if item.status == "skipped":
             continue
 
-        # Создание практической задачи в трекере
+        # Создание практической задачи в трекере с AI-оценкой сложности
         if opts.create_tasks and item.item_type == "project_task" and item.linked_task_id is None:
-            due_dt = datetime(item.due_date.year, item.due_date.month, item.due_date.day, 18, 0, 0)
-            est_points = max(10, int(item.points) * 5 if item.points else 20)
-            desc_parts = [item.description.strip()] if item.description and item.description.strip() else []
-            desc_parts.append(f"Карта развития: {plan.title}")
-            if item.competency_name:
-                desc_parts.append(f"Компетенция: {item.competency_name}")
-            task = Task(
-                user_id=plan.user_id,
-                status_id=todo_status.id,
-                title=item.title[:255],
-                description="\n".join(desc_parts),
-                estimated_points=est_points,
-                awarded_points=0,
-                due_date=due_dt,
-                is_archived=False,
+            _, task_warning = _create_linked_task_for_item(
+                db,
+                plan=plan,
+                item=item,
+                actor_id=actor.id,
+                todo_status=todo_status,
+                assessment=opts.task_assessments.get(item.id),
             )
-            db.add(task)
-            db.flush()
-            item.linked_task_id = task.id
-            db.add(
-                TaskStatusHistory(
-                    task_id=task.id,
-                    from_status_id=None,
-                    to_status_id=todo_status.id,
-                    due_date_snapshot=task.due_date,
-                    changed_by_id=actor.id,
-                )
-            )
+            if task_warning:
+                task_warnings.append(task_warning)
             tasks_created += 1
 
         # Зачисление на курс Moodle + локальная запись MoodleEnrollment
@@ -969,6 +1100,7 @@ def activate_roadmap(
         "tasks_created": tasks_created,
         "moodle_enrolled": moodle_enrolled,
         "moodle_warnings": moodle_warnings,
+        "task_warnings": task_warnings,
     }
     return serialized
 
@@ -1030,6 +1162,35 @@ def patch_roadmap_item(
         if "description" in fields and payload.description is not None:
             item.description = payload.description.strip()
 
+    linked_task_editable = (
+        item.linked_task is not None
+        and (not item.linked_task.status or item.linked_task.status.code != "done")
+    )
+    if linked_task_editable and not is_manager:
+        if "title" in fields and payload.title is not None:
+            item.linked_task.title = item.title
+        if "description" in fields and payload.description is not None:
+            item.linked_task.description = _build_roadmap_task_description(
+                plan.title, item.competency_name, item.description
+            )
+
+    if "assessment" in fields and payload.assessment is not None:
+        if not linked_task_editable:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Переоценка баллов доступна только для незавершённой связанной задачи",
+            )
+        analysis, est_points, adjustment_reason = verify_task_assessment_selection(payload.assessment, actor.id)
+        if payload.assessment.title != item.title.strip()[:255]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Оценка устарела. Оцените название и описание задачи заново.",
+            )
+        item.linked_task.estimated_points = est_points
+        item.linked_task.ai_analysis_metadata = analysis
+        item.linked_task.points_adjustment_reason = adjustment_reason
+        item.linked_task.description = payload.assessment.description
+
     if "planned_start_at" in fields and payload.planned_start_at is not None:
         item.planned_start_at = payload.planned_start_at
     if "due_date" in fields and payload.due_date is not None:
@@ -1071,7 +1232,7 @@ def add_roadmap_item(
     current_user: dict = Depends(require_hr_or_admin),
     db: Session = Depends(get_db),
 ):
-    del current_user
+    actor: User = current_user["user"]
     plan = _get_plan_or_404(db, plan_id)
     if plan.status == "archived":
         raise HTTPException(
@@ -1081,6 +1242,20 @@ def add_roadmap_item(
     if payload.mentor_id is not None:
         if not db.query(User).filter(User.id == payload.mentor_id).first():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Наставник не найден")
+
+    should_create_task = (
+        plan.status == "active"
+        and payload.item_type == "project_task"
+        and payload.create_task
+        and payload.status != "skipped"
+    )
+    if should_create_task and payload.assessment is not None:
+        verify_task_assessment_selection(payload.assessment, actor.id)
+        if payload.assessment.title != payload.title.strip()[:255]:
+            raise HTTPException(
+                status_code=400,
+                detail="Оценка устарела. Оцените название и описание задачи заново.",
+            )
 
     next_order = max((int(it.order_index or 0) for it in (plan.items or [])), default=-1) + 1
     phase = payload.phase or ITEM_TYPE_TO_PHASE.get(payload.item_type, "practice")
@@ -1108,12 +1283,28 @@ def add_roadmap_item(
     )
     plan.items.append(new_item)
     db.flush()
+
+    task_warning: str | None = None
+    if should_create_task:
+        todo_status = _get_or_create_todo_status(db)
+        _, task_warning = _create_linked_task_for_item(
+            db,
+            plan=plan,
+            item=new_item,
+            actor_id=actor.id,
+            todo_status=todo_status,
+            assessment=payload.assessment,
+        )
+
     recalculate_plan_target_date(plan)
     update_plan_completion_state(plan)
     db.commit()
 
     loaded = _load_plan_full(db, plan_id)
-    return _serialize_plan_detail(db, loaded)
+    serialized = _serialize_plan_detail(db, loaded)
+    if task_warning:
+        serialized["task_warning"] = task_warning
+    return serialized
 
 
 @router.delete("/hr/roadmaps/{plan_id}/items/{item_id}")

@@ -14,6 +14,7 @@ import {
   TrashIcon,
 } from '../components/DashboardIcons.jsx';
 import ConfirmDialog from '../mcp/components/ConfirmDialog.tsx';
+import TaskComplexity from '../components/TaskComplexity.jsx';
 import RoadmapTimeline from '../components/hr/RoadmapTimeline.jsx';
 import { formatDateRu, pluralizeRu } from '../utils/hrCompetencies.js';
 import {
@@ -39,7 +40,116 @@ const EMPTY_ADD_FORM = {
   mentor_id: '',
   is_mandatory: true,
   notes: '',
+  assessment: null,
+  assessing: false,
+  points: '',
+  adjustmentReason: '',
 };
+
+function buildRoadmapTaskDescription(planTitle, competencyName, description) {
+  const parts = [];
+  if (description && String(description).trim()) parts.push(String(description).trim());
+  if (planTitle && String(planTitle).trim()) parts.push(`Карта развития: ${String(planTitle).trim()}`);
+  if (competencyName && String(competencyName).trim()) parts.push(`Компетенция: ${String(competencyName).trim()}`);
+  return parts.join('\n');
+}
+
+function buildOptionalAssessmentPayload({ title, description, assessment, points, adjustmentReason }) {
+  if (!assessment) return undefined;
+  const numPoints = Number(points);
+  if (!Number.isInteger(numPoints) || numPoints < 1 || numPoints > 100) {
+    throw new Error('Укажите целое число баллов от 1 до 100');
+  }
+  const reason = (adjustmentReason || '').trim();
+  if (numPoints !== assessment.analysis.estimated_points && !reason) {
+    throw new Error('Укажите причину корректировки баллов');
+  }
+  return {
+    title: String(title || '').trim(),
+    description: String(description || '').trim(),
+    token: assessment.token,
+    points: numPoints,
+    reason,
+  };
+}
+
+function RoadmapTaskAssessmentBox({
+  title,
+  description,
+  assessment,
+  assessing,
+  points,
+  adjustmentReason,
+  error,
+  disabled,
+  buttonLabel,
+  hint,
+  onAssess,
+  onPointsChange,
+  onReasonChange,
+}) {
+  const analysis = assessment?.analysis;
+  const changedPoints = analysis && Number(points) !== analysis.estimated_points;
+  const canAssess = !disabled && !assessing && Boolean(String(title || '').trim()) && Boolean(String(description || '').trim());
+
+  return (
+    <div className={styles.roadmapAiBox}>
+      <div className={styles.roadmapAiBoxTop}>
+        <button
+          type="button"
+          className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+          disabled={!canAssess}
+          onClick={onAssess}
+        >
+          {assessing ? 'Оцениваем…' : analysis ? 'Оценить заново' : buttonLabel || 'Оценить задачу через ИИ'}
+        </button>
+        {hint && !analysis && <span className={styles.roadmapAiHint}>{hint}</span>}
+      </div>
+      {error && <p role="alert" className={styles.roadmapAiError}>{error}</p>}
+      {analysis && (
+        <div className={styles.roadmapAiResult}>
+          {analysis.breakdown ? (
+            <TaskComplexity analysis={analysis} />
+          ) : (
+            <p className={styles.roadmapAiHint}>
+              Оценка ИИ: <strong>{analysis.estimated_points} б.</strong>
+              {analysis.explanation ? ` — ${analysis.explanation}` : ''}
+            </p>
+          )}
+          <label className={styles.field}>
+            <span className={styles.fieldLabel}>Баллы за задачу (1–100)</span>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              required
+              className={styles.input}
+              value={points}
+              disabled={disabled || assessing}
+              onChange={(e) => onPointsChange(e.target.value)}
+            />
+          </label>
+          {changedPoints && (
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Причина корректировки баллов *</span>
+              <textarea
+                rows={2}
+                maxLength={1000}
+                required
+                className={styles.textarea}
+                value={adjustmentReason}
+                disabled={disabled || assessing}
+                onChange={(e) => onReasonChange(e.target.value)}
+                placeholder="Поясните, почему скорректировали оценку ИИ…"
+              />
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function HrRoadmapDetailPage() {
   const { planId } = useParams();
@@ -67,6 +177,8 @@ export default function HrRoadmapDetailPage() {
   // Add step drawer (HR only)
   const [addDrawerOpen, setAddDrawerOpen] = useState(false);
   const [addForm, setAddForm] = useState(EMPTY_ADD_FORM);
+  const [addAssessError, setAddAssessError] = useState('');
+  const [editAssessError, setEditAssessError] = useState('');
 
   // Activation dialog
   const [activateOpen, setActivateOpen] = useState(false);
@@ -76,6 +188,8 @@ export default function HrRoadmapDetailPage() {
     enrol_moodle: true,
     send_email: true,
   });
+  const [activationAssessments, setActivationAssessments] = useState({});
+  const [assessingAllActivation, setAssessingAllActivation] = useState(false);
 
   // Archive / Delete confirmations
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
@@ -136,13 +250,18 @@ export default function HrRoadmapDetailPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editingItem, addDrawerOpen, activateOpen, busy]);
 
+  const pendingTasksForActivation = useMemo(() => {
+    const activeItems = (plan?.items || []).filter((it) => it.status !== 'skipped');
+    return activeItems.filter((it) => it.item_type === 'project_task' && !it.linked_task_id);
+  }, [plan]);
+
   const itemCountsForActivation = useMemo(() => {
     const activeItems = (plan?.items || []).filter((it) => it.status !== 'skipped');
     return {
-      tasks: activeItems.filter((it) => it.item_type === 'project_task' && !it.linked_task_id).length,
+      tasks: pendingTasksForActivation.length,
       courses: activeItems.filter((it) => it.item_type === 'moodle_course' && it.moodle_course_id).length,
     };
-  }, [plan]);
+  }, [plan, pendingTasksForActivation]);
 
   const handleRefreshProgress = async () => {
     setBusy(true);
@@ -182,6 +301,7 @@ export default function HrRoadmapDetailPage() {
 
   const openEditDrawer = (item) => {
     setEditingItem(item);
+    setEditAssessError('');
     setEditForm({
       title: item.title || '',
       description: item.description || '',
@@ -190,12 +310,52 @@ export default function HrRoadmapDetailPage() {
       mentor_id: item.mentor_id ? String(item.mentor_id) : '',
       status: item.status || 'pending',
       notes: item.notes || '',
+      assessment: null,
+      assessing: false,
+      points: '',
+      adjustmentReason: '',
     });
+  };
+
+  const handleAssessEditItem = async () => {
+    if (!editingItem || !editForm || !plan) return;
+    const taskTitle = (canEdit ? editForm.title : editingItem.title).trim();
+    const taskDesc = buildRoadmapTaskDescription(
+      plan.title,
+      editingItem.competency_name,
+      canEdit ? editForm.description : editingItem.description,
+    );
+    setEditAssessError('');
+    setEditForm((prev) => (prev ? { ...prev, assessing: true } : prev));
+    try {
+      const assessment = await api.post('/manager/tasks/assessment', {
+        title: taskTitle,
+        description: taskDesc,
+      });
+      setEditForm((prev) =>
+        prev
+          ? {
+              ...prev,
+              assessment,
+              points: String(assessment.analysis.estimated_points),
+              adjustmentReason: '',
+            }
+          : prev,
+      );
+    } catch (err) {
+      setEditAssessError(err?.message || 'Не удалось оценить задачу через ИИ');
+    } finally {
+      setEditForm((prev) => (prev ? { ...prev, assessing: false } : prev));
+    }
   };
 
   const handleSaveStepEdit = async (e) => {
     e.preventDefault();
     if (!editingItem || !editForm) return;
+    if (editForm.assessing) {
+      toast.error('Дождитесь завершения оценки задачи');
+      return;
+    }
     if (editForm.due_date < editForm.planned_start_at) {
       toast.error('Дедлайн не может быть раньше даты начала');
       return;
@@ -217,6 +377,26 @@ export default function HrRoadmapDetailPage() {
     if (canEdit) {
       payload.title = editForm.title.trim();
       payload.description = editForm.description;
+    }
+    if (editForm.assessment) {
+      try {
+        const taskTitle = (canEdit ? editForm.title : editingItem.title).trim();
+        const taskDesc = buildRoadmapTaskDescription(
+          plan.title,
+          editingItem.competency_name,
+          canEdit ? editForm.description : editingItem.description,
+        );
+        payload.assessment = buildOptionalAssessmentPayload({
+          title: taskTitle,
+          description: taskDesc,
+          assessment: editForm.assessment,
+          points: editForm.points,
+          adjustmentReason: editForm.adjustmentReason,
+        });
+      } catch (validationErr) {
+        toast.error(validationErr.message);
+        return;
+      }
     }
 
     setBusy(true);
@@ -267,6 +447,7 @@ export default function HrRoadmapDetailPage() {
   const openAddStepDrawer = () => {
     const startDefault = plan?.start_date || getTodayIsoDate();
     const dueDefault = plan?.target_date || startDefault;
+    setAddAssessError('');
     setAddForm({
       ...EMPTY_ADD_FORM,
       planned_start_at: String(startDefault).slice(0, 10),
@@ -276,15 +457,58 @@ export default function HrRoadmapDetailPage() {
     setAddDrawerOpen(true);
   };
 
+  const handleAssessAddStep = async () => {
+    if (!plan || !addForm.title.trim()) return;
+    const taskTitle = addForm.title.trim();
+    const taskDesc = buildRoadmapTaskDescription(plan.title, '', addForm.description);
+    setAddAssessError('');
+    setAddForm((prev) => ({ ...prev, assessing: true }));
+    try {
+      const assessment = await api.post('/manager/tasks/assessment', {
+        title: taskTitle,
+        description: taskDesc,
+      });
+      setAddForm((prev) => ({
+        ...prev,
+        assessment,
+        points: String(assessment.analysis.estimated_points),
+        adjustmentReason: '',
+      }));
+    } catch (err) {
+      setAddAssessError(err?.message || 'Не удалось оценить задачу через ИИ');
+    } finally {
+      setAddForm((prev) => ({ ...prev, assessing: false }));
+    }
+  };
+
   const handleAddStepSubmit = async (e) => {
     e.preventDefault();
     if (!plan || !addForm.title.trim()) {
       toast.error('Укажите название шага');
       return;
     }
+    if (addForm.assessing) {
+      toast.error('Дождитесь завершения оценки задачи');
+      return;
+    }
     if (addForm.due_date < addForm.planned_start_at) {
       toast.error('Дедлайн не может быть раньше даты начала');
       return;
+    }
+    let assessmentPayload;
+    if (addForm.item_type === 'project_task' && plan.status === 'active' && addForm.assessment) {
+      try {
+        assessmentPayload = buildOptionalAssessmentPayload({
+          title: addForm.title.trim(),
+          description: buildRoadmapTaskDescription(plan.title, '', addForm.description),
+          assessment: addForm.assessment,
+          points: addForm.points,
+          adjustmentReason: addForm.adjustmentReason,
+        });
+      } catch (validationErr) {
+        toast.error(validationErr.message);
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -297,10 +521,15 @@ export default function HrRoadmapDetailPage() {
         mentor_id: addForm.mentor_id ? Number(addForm.mentor_id) : null,
         is_mandatory: addForm.is_mandatory,
         notes: addForm.notes.trim(),
+        create_task: true,
+        ...(assessmentPayload ? { assessment: assessmentPayload } : {}),
       });
       setPlan(updated);
       setAddDrawerOpen(false);
       toast.success('Шаг добавлен в карту развития');
+      if (updated?.task_warning) {
+        toast(updated.task_warning, { duration: 6000 });
+      }
     } catch (err) {
       toast.error(err?.message || 'Не удалось добавить шаг');
     } finally {
@@ -315,14 +544,92 @@ export default function HrRoadmapDetailPage() {
       enrol_moodle: true,
       send_email: true,
     });
+    setActivationAssessments({});
+    setAssessingAllActivation(false);
     setActivateOpen(true);
+  };
+
+  const assessActivationTask = async (item) => {
+    if (!plan || !item) return;
+    const taskTitle = String(item.title || '').trim();
+    const taskDesc = buildRoadmapTaskDescription(plan.title, item.competency_name, item.description);
+    setActivationAssessments((prev) => ({
+      ...prev,
+      [item.id]: { ...(prev[item.id] || {}), assessing: true, error: '' },
+    }));
+    try {
+      const assessment = await api.post('/manager/tasks/assessment', {
+        title: taskTitle,
+        description: taskDesc,
+      });
+      setActivationAssessments((prev) => ({
+        ...prev,
+        [item.id]: {
+          assessment,
+          assessing: false,
+          error: '',
+          points: String(assessment.analysis.estimated_points),
+          adjustmentReason: '',
+        },
+      }));
+    } catch (err) {
+      setActivationAssessments((prev) => ({
+        ...prev,
+        [item.id]: {
+          ...(prev[item.id] || {}),
+          assessing: false,
+          error: err?.message || 'Не удалось оценить задачу через ИИ',
+        },
+      }));
+    }
+  };
+
+  const assessAllActivationTasks = async () => {
+    if (!pendingTasksForActivation.length) return;
+    setAssessingAllActivation(true);
+    try {
+      for (const item of pendingTasksForActivation) {
+        await assessActivationTask(item);
+      }
+    } finally {
+      setAssessingAllActivation(false);
+    }
   };
 
   const handleConfirmActivate = async () => {
     if (!plan) return;
+    const anyAssessing = assessingAllActivation || Object.values(activationAssessments).some((entry) => entry?.assessing);
+    if (anyAssessing) {
+      toast.error('Дождитесь завершения оценки задач через ИИ');
+      return;
+    }
+
+    const taskAssessmentsPayload = {};
+    if (activateOpts.create_tasks) {
+      try {
+        for (const item of pendingTasksForActivation) {
+          const entry = activationAssessments[item.id];
+          if (!entry?.assessment) continue;
+          taskAssessmentsPayload[item.id] = buildOptionalAssessmentPayload({
+            title: item.title,
+            description: buildRoadmapTaskDescription(plan.title, item.competency_name, item.description),
+            assessment: entry.assessment,
+            points: entry.points,
+            adjustmentReason: entry.adjustmentReason,
+          });
+        }
+      } catch (validationErr) {
+        toast.error(validationErr.message);
+        return;
+      }
+    }
+
     setBusy(true);
     try {
-      const updated = await api.post(`/hr/roadmaps/${plan.id}/activate`, activateOpts);
+      const updated = await api.post(`/hr/roadmaps/${plan.id}/activate`, {
+        ...activateOpts,
+        task_assessments: taskAssessmentsPayload,
+      });
       setPlan(updated);
       setActivateOpen(false);
       const rep = updated.activation_report || {};
@@ -333,6 +640,9 @@ export default function HrRoadmapDetailPage() {
       toast.success(parts.join(' · '));
       if (Array.isArray(rep.moodle_warnings) && rep.moodle_warnings.length > 0) {
         toast(rep.moodle_warnings[0], { duration: 6000 });
+      }
+      if (Array.isArray(rep.task_warnings) && rep.task_warnings.length > 0) {
+        toast(rep.task_warnings[0], { duration: 6000 });
       }
     } catch (err) {
       toast.error(err?.message || 'Не удалось запустить карту развития');
@@ -683,19 +993,83 @@ export default function HrRoadmapDetailPage() {
 
             <form className={styles.drawerBody} onSubmit={handleSaveStepEdit}>
               {canEdit ? (
-                <label className={styles.field}>
-                  <span className={styles.fieldLabel}>Название шага</span>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    value={editForm.title}
-                    disabled={busy}
-                    onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
-                    required
-                  />
-                </label>
+                <>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Название шага</span>
+                    <input
+                      type="text"
+                      className={styles.input}
+                      value={editForm.title}
+                      disabled={busy || editForm.assessing}
+                      onChange={(e) => {
+                        setEditAssessError('');
+                        setEditForm({ ...editForm, title: e.target.value, assessment: null, points: '', adjustmentReason: '' });
+                      }}
+                      required
+                    />
+                  </label>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Описание / критерий приёмки</span>
+                    <textarea
+                      className={styles.textarea}
+                      rows={2}
+                      value={editForm.description}
+                      disabled={busy || editForm.assessing}
+                      onChange={(e) => {
+                        setEditAssessError('');
+                        setEditForm({ ...editForm, description: e.target.value, assessment: null, points: '', adjustmentReason: '' });
+                      }}
+                    />
+                  </label>
+                </>
               ) : (
                 <div className={styles.roadmapReadonlyTitle}>{editingItem.title}</div>
+              )}
+
+              {editingItem.item_type === 'project_task' && editingItem.linked_task_id && (
+                <div className={styles.roadmapAiSavedBox}>
+                  <div className={styles.roadmapAiSavedHead}>
+                    <strong>Баллы задачи в календаре</strong>
+                    <span className={styles.tabular}>
+                      {editingItem.linked_task_estimated_points != null
+                        ? `${editingItem.linked_task_estimated_points} б.`
+                        : 'Не указаны'}
+                    </span>
+                  </div>
+                  {!editForm.assessment && editingItem.linked_task_ai_analysis?.breakdown && (
+                    <TaskComplexity analysis={editingItem.linked_task_ai_analysis} />
+                  )}
+                  {!editForm.assessment && !editingItem.linked_task_ai_analysis?.breakdown && editingItem.linked_task_ai_analysis?.explanation && (
+                    <p className={styles.roadmapAiHint}>{editingItem.linked_task_ai_analysis.explanation}</p>
+                  )}
+                  {!editForm.assessment && editingItem.linked_task_points_adjustment_reason && (
+                    <p className={styles.roadmapAiHint}>
+                      Причина корректировки: {editingItem.linked_task_points_adjustment_reason}
+                    </p>
+                  )}
+                  {editingItem.linked_task_status !== 'done' && (
+                    <RoadmapTaskAssessmentBox
+                      title={canEdit ? editForm.title : editingItem.title}
+                      description={buildRoadmapTaskDescription(
+                        plan.title,
+                        editingItem.competency_name,
+                        canEdit ? editForm.description : editingItem.description,
+                      )}
+                      assessment={editForm.assessment}
+                      assessing={editForm.assessing}
+                      points={editForm.points}
+                      adjustmentReason={editForm.adjustmentReason}
+                      error={editAssessError}
+                      disabled={busy}
+                      buttonLabel="Переоценить через ИИ"
+                      onAssess={handleAssessEditItem}
+                      onPointsChange={(points) => setEditForm((prev) => (prev ? { ...prev, points } : prev))}
+                      onReasonChange={(adjustmentReason) =>
+                        setEditForm((prev) => (prev ? { ...prev, adjustmentReason } : prev))
+                      }
+                    />
+                  )}
+                </div>
               )}
 
               <div className={styles.formGrid}>
@@ -818,8 +1192,11 @@ export default function HrRoadmapDetailPage() {
                 <select
                   className={styles.select}
                   value={addForm.item_type}
-                  disabled={busy}
-                  onChange={(e) => setAddForm({ ...addForm, item_type: e.target.value })}
+                  disabled={busy || addForm.assessing}
+                  onChange={(e) => {
+                    setAddAssessError('');
+                    setAddForm({ ...addForm, item_type: e.target.value, assessment: null, points: '', adjustmentReason: '' });
+                  }}
                 >
                   {Object.entries(ROADMAP_ITEM_TYPE_LABELS).map(([val, lbl]) => (
                     <option key={val} value={val}>{lbl}</option>
@@ -833,8 +1210,11 @@ export default function HrRoadmapDetailPage() {
                   type="text"
                   className={styles.input}
                   value={addForm.title}
-                  disabled={busy}
-                  onChange={(e) => setAddForm({ ...addForm, title: e.target.value })}
+                  disabled={busy || addForm.assessing}
+                  onChange={(e) => {
+                    setAddAssessError('');
+                    setAddForm({ ...addForm, title: e.target.value, assessment: null, points: '', adjustmentReason: '' });
+                  }}
                   placeholder="Например: Пройти вводный инструктаж на участке"
                   required
                 />
@@ -888,10 +1268,35 @@ export default function HrRoadmapDetailPage() {
                   className={styles.textarea}
                   rows={2}
                   value={addForm.description}
-                  disabled={busy}
-                  onChange={(e) => setAddForm({ ...addForm, description: e.target.value })}
+                  disabled={busy || addForm.assessing}
+                  onChange={(e) => {
+                    setAddAssessError('');
+                    setAddForm({ ...addForm, description: e.target.value, assessment: null, points: '', adjustmentReason: '' });
+                  }}
                 />
               </label>
+
+              {addForm.item_type === 'project_task' && plan.status === 'active' && (
+                <div className={styles.roadmapAiSavedBox}>
+                  <div className={styles.roadmapAiSavedHead}>
+                    <strong>AI-оценка задачи для календаря</strong>
+                  </div>
+                  <RoadmapTaskAssessmentBox
+                    title={addForm.title}
+                    description={buildRoadmapTaskDescription(plan.title, '', addForm.description)}
+                    assessment={addForm.assessment}
+                    assessing={addForm.assessing}
+                    points={addForm.points}
+                    adjustmentReason={addForm.adjustmentReason}
+                    error={addAssessError}
+                    disabled={busy}
+                    hint="Если не оценивать вручную, ИИ рассчитает баллы автоматически при добавлении."
+                    onAssess={handleAssessAddStep}
+                    onPointsChange={(points) => setAddForm((prev) => ({ ...prev, points }))}
+                    onReasonChange={(adjustmentReason) => setAddForm((prev) => ({ ...prev, adjustmentReason }))}
+                  />
+                </div>
+              )}
 
               <div className={styles.drawerFooter}>
                 <button type="button" className={styles.secondaryBtn} disabled={busy} onClick={() => setAddDrawerOpen(false)}>
@@ -914,7 +1319,12 @@ export default function HrRoadmapDetailPage() {
             if (e.target === e.currentTarget && !busy) setActivateOpen(false);
           }}
         >
-          <div className={styles.roadmapModal} role="dialog" aria-modal="true" aria-labelledby="activate-roadmap-title">
+          <div
+            className={`${styles.roadmapModal} ${activateOpts.create_tasks && pendingTasksForActivation.length > 0 ? styles.roadmapModalWide : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="activate-roadmap-title"
+          >
             <h2 id="activate-roadmap-title" className={styles.roadmapModalTitle}>
               {isCandidate ? 'Запустить маршрут и назначить на должность?' : 'Запустить карту развития в работу?'}
             </h2>
@@ -943,7 +1353,7 @@ export default function HrRoadmapDetailPage() {
                   onChange={(e) => setActivateOpts({ ...activateOpts, create_tasks: e.target.checked })}
                 />
                 <span>
-                  Создать практические задачи в трекере ({itemCountsForActivation.tasks})
+                  Создать практические задачи в трекере с AI-оценкой ({itemCountsForActivation.tasks})
                 </span>
               </label>
 
@@ -969,6 +1379,67 @@ export default function HrRoadmapDetailPage() {
                 <span>Отправить уведомления на почту сотруднику и руководителю</span>
               </label>
             </div>
+
+            {activateOpts.create_tasks && pendingTasksForActivation.length > 0 && (
+              <div className={styles.roadmapAiSection}>
+                <div className={styles.roadmapAiHeader}>
+                  <div>
+                    <strong>AI-оценка практических задач</strong>
+                    <p className={styles.roadmapAiHint}>
+                      Вы можете заранее оценить и скорректировать баллы или запустить сразу — ИИ автоматически оценит оставшиеся задачи.
+                    </p>
+                  </div>
+                  {pendingTasksForActivation.length > 1 && (
+                    <button
+                      type="button"
+                      className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+                      disabled={busy || assessingAllActivation}
+                      onClick={assessAllActivationTasks}
+                    >
+                      {assessingAllActivation ? 'Оцениваем…' : 'Оценить все через ИИ'}
+                    </button>
+                  )}
+                </div>
+
+                <div className={styles.roadmapAiTaskList}>
+                  {pendingTasksForActivation.map((item) => {
+                    const entry = activationAssessments[item.id] || {};
+                    const taskDesc = buildRoadmapTaskDescription(plan.title, item.competency_name, item.description);
+                    return (
+                      <div key={item.id} className={styles.roadmapAiTaskCard}>
+                        <div className={styles.roadmapAiTaskTitle}>
+                          <span>{item.title}</span>
+                          {item.competency_name && <small>{item.competency_name}</small>}
+                        </div>
+                        <RoadmapTaskAssessmentBox
+                          title={item.title}
+                          description={taskDesc}
+                          assessment={entry.assessment}
+                          assessing={Boolean(entry.assessing)}
+                          points={entry.points ?? ''}
+                          adjustmentReason={entry.adjustmentReason ?? ''}
+                          error={entry.error || ''}
+                          disabled={busy || assessingAllActivation}
+                          onAssess={() => assessActivationTask(item)}
+                          onPointsChange={(points) =>
+                            setActivationAssessments((prev) => ({
+                              ...prev,
+                              [item.id]: { ...(prev[item.id] || {}), points },
+                            }))
+                          }
+                          onReasonChange={(adjustmentReason) =>
+                            setActivationAssessments((prev) => ({
+                              ...prev,
+                              [item.id]: { ...(prev[item.id] || {}), adjustmentReason },
+                            }))
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className={styles.roadmapModalActions}>
               <button

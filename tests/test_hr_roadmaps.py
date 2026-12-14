@@ -513,3 +513,166 @@ def test_cascade_deletes_under_sqlite_foreign_keys(client, seeded_db):
     assert client.delete(f"/admin/users/{candidate.id}", headers=auth_headers(admin)).status_code == 204
     db.expire_all()
     assert db.query(DevelopmentPlan).filter_by(id=plan["id"]).first() is None
+
+
+def test_roadmap_tasks_ai_evaluation_auto_manual_add_and_patch(client, seeded_db, monkeypatch):
+    import routes_chat
+    import routes_hr_roadmaps
+
+    db = seeded_db["db"]
+    fx = _seed_roadmap_fixture(db, seeded_db)
+    hr, candidate, role = fx["hr"], fx["candidate"], fx["role"]
+
+    mock_analysis = {
+        "estimated_points": 42,
+        "features": {
+            "active_minutes": 180,
+            "stage_count": 3,
+            "novelty_points": 10,
+            "dependency_count": 1,
+            "risk_points": 15,
+        },
+        "breakdown": {
+            "effort": 3,
+            "stages": 4,
+            "novelty": 10,
+            "dependencies": 4,
+            "risk": 15,
+        },
+        "explanation": "Практическая сборка с проверкой узла и несколькими этапами.",
+        "model_used": "GigaChat-3-Ultra",
+        "confidence": 0.92,
+    }
+    monkeypatch.setattr(routes_hr_roadmaps, "analyze_task", lambda title, description="": dict(mock_analysis))
+    monkeypatch.setattr(routes_chat, "analyze_task", lambda title, description="": dict(mock_analysis))
+
+    # 1. Автоматическая AI-оценка при активации черновика без предварительного task_assessments
+    draft = client.post(
+        "/hr/roadmaps",
+        headers=auth_headers(hr),
+        json={"user_id": candidate.id, "target_role_id": role.id, "start_date": "2026-04-01"},
+    ).json()
+    act = client.post(
+        f"/hr/roadmaps/{draft['id']}/activate",
+        headers=auth_headers(hr),
+        json={"create_tasks": True, "enrol_moodle": False, "assign_to_role": False, "send_email": False},
+    )
+    assert act.status_code == 200, act.text
+    act_data = act.json()
+    assert act_data["activation_report"]["task_warnings"] == []
+    task_item = next(it for it in act_data["items"] if it["item_type"] == "project_task")
+    assert task_item["linked_task_id"] is not None
+    assert task_item["linked_task_estimated_points"] == 42
+    assert task_item["linked_task_ai_analysis"]["model_used"] == "GigaChat-3-Ultra"
+
+    linked_task = db.query(Task).filter_by(id=task_item["linked_task_id"]).first()
+    assert linked_task.estimated_points == 42
+    assert linked_task.ai_analysis_metadata["breakdown"]["risk"] == 15
+
+    # 2. HR имеет доступ к /manager/tasks/assessment и может скорректировать баллы при добавлении шага в активную карту
+    new_title = "Настроить стенд контроля качества"
+    new_desc = f"Проверить датчики\nКарта развития: {act_data['title']}"
+    preview = client.post(
+        "/manager/tasks/assessment",
+        headers=auth_headers(hr),
+        json={"title": new_title, "description": new_desc},
+    )
+    assert preview.status_code == 200, preview.text
+    token = preview.json()["token"]
+
+    # Без причины при изменении баллов -> 400
+    bad_add = client.post(
+        f"/hr/roadmaps/{draft['id']}/items",
+        headers=auth_headers(hr),
+        json={
+            "item_type": "project_task",
+            "title": new_title,
+            "description": "Проверить датчики",
+            "planned_start_at": "2026-04-10",
+            "due_date": "2026-04-20",
+            "assessment": {
+                "title": new_title,
+                "description": new_desc,
+                "token": token,
+                "points": 55,
+                "reason": "",
+            },
+        },
+    )
+    assert bad_add.status_code == 400
+
+    # С причиной корректировки -> создаётся шаг и связанная задача с 55 баллами и причиной
+    good_add = client.post(
+        f"/hr/roadmaps/{draft['id']}/items",
+        headers=auth_headers(hr),
+        json={
+            "item_type": "project_task",
+            "title": new_title,
+            "description": "Проверить датчики",
+            "planned_start_at": "2026-04-10",
+            "due_date": "2026-04-20",
+            "assessment": {
+                "title": new_title,
+                "description": new_desc,
+                "token": token,
+                "points": 55,
+                "reason": "Дополнительные требования к калибровке оборудования",
+            },
+        },
+    )
+    assert good_add.status_code == 201, good_add.text
+    added_item = next(it for it in good_add.json()["items"] if it["title"] == new_title)
+    assert added_item["linked_task_id"] is not None
+    assert added_item["linked_task_estimated_points"] == 55
+    assert added_item["linked_task_points_adjustment_reason"] == "Дополнительные требования к калибровке оборудования"
+
+    # 3. Переоценка существующей связанной задачи через PATCH
+    patch_resp = client.patch(
+        f"/hr/roadmaps/{draft['id']}/items/{added_item['id']}",
+        headers=auth_headers(hr),
+        json={
+            "assessment": {
+                "title": new_title,
+                "description": new_desc,
+                "token": token,
+                "points": 42,
+                "reason": "",
+            },
+        },
+    )
+    assert patch_resp.status_code == 200, patch_resp.text
+    patched_item = next(it for it in patch_resp.json()["items"] if it["id"] == added_item["id"])
+    assert patched_item["linked_task_estimated_points"] == 42
+    assert patched_item["linked_task_points_adjustment_reason"] is None
+
+
+def test_roadmap_activation_falls_back_when_ai_unavailable(client, seeded_db, monkeypatch):
+    import routes_hr_roadmaps
+    from ml.ai_analyzer import YandexAPIError
+
+    db = seeded_db["db"]
+    fx = _seed_roadmap_fixture(db, seeded_db)
+    hr, candidate, role = fx["hr"], fx["candidate"], fx["role"]
+
+    def _boom(title, description=""):
+        raise YandexAPIError("Сервис недоступен")
+
+    monkeypatch.setattr(routes_hr_roadmaps, "analyze_task", _boom)
+
+    draft = client.post(
+        "/hr/roadmaps",
+        headers=auth_headers(hr),
+        json={"user_id": candidate.id, "target_role_id": role.id, "start_date": "2026-04-01"},
+    ).json()
+    act = client.post(
+        f"/hr/roadmaps/{draft['id']}/activate",
+        headers=auth_headers(hr),
+        json={"create_tasks": True, "enrol_moodle": False, "assign_to_role": False, "send_email": False},
+    )
+    assert act.status_code == 200, act.text
+    data = act.json()
+    assert len(data["activation_report"]["task_warnings"]) == 1
+    task_item = next(it for it in data["items"] if it["item_type"] == "project_task")
+    # c_task.points == 4 -> fallback max(10, 4*5) == 20
+    assert task_item["linked_task_estimated_points"] == 20
+    assert task_item["linked_task_ai_analysis"]["model_used"] == "fallback"

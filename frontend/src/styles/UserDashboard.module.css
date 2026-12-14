@@ -72,13 +72,16 @@
 .workspaceWithPanel { grid-template-columns: minmax(620px, 2.38fr) minmax(300px, 1fr); }
 .calendarCard { overflow: hidden; border-radius: 11px 0 0 11px; }
 .workspace:not(.workspaceWithPanel) .calendarCard { border-radius: 11px; }
-.calendarToolbar { min-height: 72px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }
+.calendarToolbar { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 22px; }
 .monthNavigation { display: flex; align-items: center; gap: 14px; }
-.monthNavigation h2 { width: 140px; margin: 0 8px 0 0; font-size: 24px; font-weight: 700; }
-.monthNavigation button, .iconButtonBare { display: grid; place-items: center; color: var(--dash-text); background: #fff; border: 1px solid var(--dash-line); cursor: pointer; }
+.monthNavigation h2 { min-width: 140px; margin: 0 8px 0 0; font-size: 24px; font-weight: 700; white-space: nowrap; }
+.monthNavigation button, .iconButtonBare, .resetFiltersButton { display: grid; place-items: center; color: var(--dash-text); background: #fff; border: 1px solid var(--dash-line); cursor: pointer; }
 .monthNavigation button { min-width: 44px; height: 40px; padding: 0 16px; border-radius: 8px; font-size: 14px; }
-.monthNavigation button:hover, .calendarToolbar select:hover { background: #f8faff; }
-.calendarToolbar select { width: 190px; }
+.monthNavigation button:hover, .calendarToolbar select:hover, .resetFiltersButton:hover { background: #f8faff; }
+.calendarFilters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.calendarToolbar select { width: auto; min-width: 150px; max-width: 220px; padding: 0 32px 0 12px; font-size: 14px; }
+.resetFiltersButton { height: 40px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--dash-accent); border-color: #ffd3c7; background: #fff6f3; }
+.resetFiltersButton:hover { background: #ffebe5; }
 .calendarGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--dash-line); border-left: 1px solid var(--dash-line); margin: 0 16px 20px; }
 .weekday { height: 36px; display: grid; place-items: center; color: var(--dash-muted); border-right: 1px solid var(--dash-line); border-bottom: 1px solid var(--dash-line); font-size: 12px; }
 .dayCell { position: relative; min-width: 0; height: 70px; padding: 9px 8px; text-align: left; font: inherit; color: var(--dash-text); background: #fff; border: 0; border-right: 1px solid var(--dash-line); border-bottom: 1px solid var(--dash-line); cursor: pointer; overflow: hidden; }
@@ -150,7 +153,7 @@
 @media (max-width: 900px) {
   .page { padding: 20px 18px 30px; }.hero > span { display: none; }.hero::before, .hero::after { right: -100px; }
   .workspaceWithPanel { grid-template-columns: 1fr; }.calendarCard { border-radius: 11px 11px 0 0; }.taskPanel { border-left: 1px solid var(--dash-line); border-top: 0; border-radius: 0 0 11px 11px; }
-  .calendarToolbar { align-items: flex-start; gap: 12px; padding-top: 15px; padding-bottom: 15px; }.monthNavigation { flex-wrap: wrap; }.calendarToolbar select { width: 170px; }
+  .calendarToolbar { align-items: flex-start; gap: 12px; padding-top: 15px; padding-bottom: 15px; }.monthNavigation { flex-wrap: wrap; }.calendarFilters { width: 100%; }.calendarToolbar select { max-width: none; flex: 1 1 160px; }
 }
 @media (min-width: 901px) and (max-height: 950px) {
   .page { min-height: 100dvh; padding-top: 14px; padding-bottom: 6px; }
@@ -183,5 +186,7 @@
 
 :global(.dark) .page { --dash-bg: #111827; --dash-surface: rgba(24, 33, 48, .98); --dash-text: #f4f6fb; --dash-muted: #a7b0c2; --dash-line: #344054; background: radial-gradient(circle at 75% 4%, rgba(69, 61, 126, .24), transparent 28%), #111827; }
 :global(.dark) .competitionHeading select, :global(.dark) .calendarToolbar select, :global(.dark) .monthNavigation button, :global(.dark) .dayCell, :global(.dark) .otherTasks > button { color: var(--dash-text); background: #182130; }
+:global(.dark) .resetFiltersButton { color: #ff9b8c; background: #3b1b17; border-color: #5c2822; }
+:global(.dark) .resetFiltersButton:hover { background: #4a211c; }
 :global(.dark) .outsideMonth { color: #657086; background: #151d2a; }:global(.dark) .selectedDay { background: #3b2928; }
 :global(.dark) .event { color: #e8eaff; background: var(--event-dark-bg, rgba(30, 41, 59, .72)); }
