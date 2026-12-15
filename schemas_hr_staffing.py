@@ -12,12 +12,64 @@ CriterionTypeLiteral = Literal["moodle_course", "project_task", "experience", "d
 DocTypeLiteral = Literal["diploma", "certificate", "permit", "license", "other"]
 VerificationStatusLiteral = Literal["pending", "verified", "rejected"]
 CriterionStatusLiteral = Literal["not_started", "in_progress", "completed"]
+TestTypeLiteral = Literal["psychological", "professional"]
+TestAssignmentStatusLiteral = Literal["assigned", "in_progress", "completed", "overdue"]
 
 
 class StaffingRoleCompetencyInput(BaseModel):
     competency_id: int = Field(..., ge=1)
     is_required: bool = True
     priority: int = Field(default=0, ge=0)
+
+
+class StaffingRoleTestInput(BaseModel):
+    test_id: int = Field(..., ge=1)
+    is_required: bool = True
+    min_score: Optional[float] = Field(default=None, ge=0, le=100)
+
+
+class AssessmentTestCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    test_type: TestTypeLiteral = "psychological"
+    description: str = ""
+    passing_score: float = Field(default=70.0, ge=0, le=100)
+    moodle_course_id: Optional[int] = Field(default=None, ge=1)
+    is_active: bool = True
+
+    @model_validator(mode="after")
+    def validate_title(self) -> "AssessmentTestCreate":
+        if not self.title.strip():
+            raise ValueError("Название теста обязательно")
+        return self
+
+
+class AssessmentTestUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    test_type: Optional[TestTypeLiteral] = None
+    description: Optional[str] = None
+    passing_score: Optional[float] = Field(default=None, ge=0, le=100)
+    moodle_course_id: Optional[int] = Field(default=None, ge=1)
+    is_active: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def validate_title(self) -> "AssessmentTestUpdate":
+        if self.title is not None and not self.title.strip():
+            raise ValueError("Название теста обязательно")
+        return self
+
+
+class TestAssignRequest(BaseModel):
+    user_ids: list[int] = Field(..., min_length=1)
+    due_date: Optional[date] = None
+    notes: str = ""
+    enrol_moodle: bool = True
+
+
+class TestAssignmentPatchRequest(BaseModel):
+    status: Optional[TestAssignmentStatusLiteral] = None
+    score: Optional[float] = Field(default=None, ge=0, le=100)
+    due_date: Optional[date] = None
+    notes: Optional[str] = None
 
 
 class StaffingRoleCreate(BaseModel):
@@ -35,6 +87,7 @@ class StaffingRoleCreate(BaseModel):
     extra_requirements: str = ""
     is_active: bool = True
     competencies: list[StaffingRoleCompetencyInput] = Field(default_factory=list)
+    tests: list[StaffingRoleTestInput] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_ranges(self) -> "StaffingRoleCreate":
@@ -62,6 +115,7 @@ class StaffingRoleUpdate(BaseModel):
     extra_requirements: Optional[str] = None
     is_active: Optional[bool] = None
     competencies: Optional[list[StaffingRoleCompetencyInput]] = None
+    tests: Optional[list[StaffingRoleTestInput]] = None
 
     @model_validator(mode="after")
     def validate_ranges(self) -> "StaffingRoleUpdate":

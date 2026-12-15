@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from database import (
+    AssessmentTest,
     Competency,
     CompetencyCriterion,
     Department,
@@ -24,12 +25,15 @@ from database import (
     DevelopmentPlanItem,
     EmployeeCriterionRecord,
     EmployeeDocument,
+    EmployeeTestAssignment,
     MoodleCourseCache,
     MoodleEnrollment,
     Skill,
     StaffingRole,
     StaffingRoleCompetency,
+    StaffingRoleTest,
     User,
+    ensure_assessment_tables,
 )
 from db import get_db
 from dependencies import get_current_user, require_hr_or_admin, require_management_or_hr
@@ -41,8 +45,10 @@ from hr_competencies_service import (
     evaluate_role_gap,
     is_document_expired,
 )
-from moodle_api import MoodleAPIError, list_moodle_courses, moodle_sync_enabled
+from moodle_api import MoodleAPIError, enrol_user_in_moodle_course, list_moodle_courses, moodle_sync_enabled
 from schemas_hr_staffing import (
+    AssessmentTestCreate,
+    AssessmentTestUpdate,
     CompetencyCreate,
     CompetencyCriterionInput,
     CompetencyUpdate,
@@ -52,6 +58,8 @@ from schemas_hr_staffing import (
     EmployeeProfileUpdate,
     StaffingRoleCreate,
     StaffingRoleUpdate,
+    TestAssignRequest,
+    TestAssignmentPatchRequest,
     _validate_competency_rules,
 )
 
@@ -196,6 +204,25 @@ def _serialize_staffing_role(role: StaffingRole, filled_count: int = 0) -> dict[
                 "priority": int(link.priority or 0),
             }
             for link in (role.role_competencies or [])
+        ],
+        "tests": [
+            {
+                "id": link.id,
+                "test_id": link.test_id,
+                "title": link.test.title if link.test else "",
+                "test_type": link.test.test_type if link.test else "psychological",
+                "passing_score": float(link.test.passing_score) if link.test else 70.0,
+                "min_score": float(link.min_score) if link.min_score is not None else None,
+                "effective_min_score": (
+                    float(link.min_score)
+                    if link.min_score is not None
+                    else (float(link.test.passing_score) if link.test else 70.0)
+                ),
+                "is_required": bool(link.is_required),
+                "moodle_course_id": link.test.moodle_course_id if link.test else None,
+            }
+            for link in (role.role_tests or [])
+            if link.test is not None
         ],
         "created_at": role.created_at.isoformat() if role.created_at else None,
         "updated_at": role.updated_at.isoformat() if role.updated_at else None,
@@ -486,11 +513,13 @@ def list_staffing_roles(
     db: Session = Depends(get_db),
 ):
     del current_user
+    ensure_assessment_tables(db)
     query = (
         db.query(StaffingRole)
         .options(
             joinedload(StaffingRole.department),
             joinedload(StaffingRole.role_competencies).joinedload(StaffingRoleCompetency.competency),
+            joinedload(StaffingRole.role_tests).joinedload(StaffingRoleTest.test),
         )
         .order_by(StaffingRole.title.asc(), StaffingRole.id.asc())
     )
@@ -525,12 +554,14 @@ def get_staffing_role(
     current_user: dict = Depends(require_management_or_hr),
     db: Session = Depends(get_db),
 ):
+    ensure_assessment_tables(db)
     actor: User = current_user["user"]
     role = (
         db.query(StaffingRole)
         .options(
             joinedload(StaffingRole.department),
             joinedload(StaffingRole.role_competencies).joinedload(StaffingRoleCompetency.competency),
+            joinedload(StaffingRole.role_tests).joinedload(StaffingRoleTest.test),
         )
         .filter(StaffingRole.id == role_id)
         .first()
@@ -599,6 +630,43 @@ def _sync_role_competencies(
         )
 
 
+def _sync_role_tests(
+    db: Session,
+    role: StaffingRole,
+    items: list,
+) -> None:
+    deduped: list = []
+    seen: set[int] = set()
+    for item in items:
+        if item.test_id in seen:
+            continue
+        seen.add(item.test_id)
+        deduped.append(item)
+
+    if deduped:
+        existing_ids = {
+            tid
+            for (tid,) in db.query(AssessmentTest.id).filter(AssessmentTest.id.in_(list(seen))).all()
+        }
+        missing = [tid for tid in seen if tid not in existing_ids]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Тест не найден (id={missing[0]})",
+            )
+
+    role.role_tests.clear()
+    db.flush()
+    for item in deduped:
+        role.role_tests.append(
+            StaffingRoleTest(
+                test_id=item.test_id,
+                is_required=bool(item.is_required),
+                min_score=item.min_score,
+            )
+        )
+
+
 @router.post("/staffing-roles", status_code=status.HTTP_201_CREATED)
 def create_staffing_role(
     payload: StaffingRoleCreate,
@@ -606,6 +674,7 @@ def create_staffing_role(
     db: Session = Depends(get_db),
 ):
     del current_user
+    ensure_assessment_tables(db)
     if payload.department_id is not None:
         if not db.query(Department).filter(Department.id == payload.department_id).first():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подразделение не найдено")
@@ -628,6 +697,7 @@ def create_staffing_role(
     db.add(role)
     db.flush()
     _sync_role_competencies(db, role, payload.competencies)
+    _sync_role_tests(db, role, payload.tests)
     db.commit()
 
     loaded = (
@@ -635,6 +705,7 @@ def create_staffing_role(
         .options(
             joinedload(StaffingRole.department),
             joinedload(StaffingRole.role_competencies).joinedload(StaffingRoleCompetency.competency),
+            joinedload(StaffingRole.role_tests).joinedload(StaffingRoleTest.test),
         )
         .filter(StaffingRole.id == role.id)
         .first()
@@ -650,11 +721,13 @@ def update_staffing_role(
     db: Session = Depends(get_db),
 ):
     del current_user
+    ensure_assessment_tables(db)
     role = (
         db.query(StaffingRole)
         .options(
             joinedload(StaffingRole.department),
             joinedload(StaffingRole.role_competencies).joinedload(StaffingRoleCompetency.competency),
+            joinedload(StaffingRole.role_tests).joinedload(StaffingRoleTest.test),
         )
         .filter(StaffingRole.id == role_id)
         .first()
@@ -709,6 +782,8 @@ def update_staffing_role(
 
     if "competencies" in fields and payload.competencies is not None:
         _sync_role_competencies(db, role, payload.competencies)
+    if "tests" in fields and payload.tests is not None:
+        _sync_role_tests(db, role, payload.tests)
 
     if role.title != old_title:
         db.query(User).filter(
@@ -724,6 +799,7 @@ def update_staffing_role(
         .options(
             joinedload(StaffingRole.department),
             joinedload(StaffingRole.role_competencies).joinedload(StaffingRoleCompetency.competency),
+            joinedload(StaffingRole.role_tests).joinedload(StaffingRoleTest.test),
         )
         .filter(StaffingRole.id == role_id)
         .first()
@@ -759,6 +835,7 @@ def delete_staffing_role(
 
 
 def _comparison_role(db: Session, role_id: int) -> StaffingRole:
+    ensure_assessment_tables(db)
     role = (
         db.query(StaffingRole)
         .options(
@@ -766,6 +843,7 @@ def _comparison_role(db: Session, role_id: int) -> StaffingRole:
             joinedload(StaffingRole.role_competencies)
             .joinedload(StaffingRoleCompetency.competency)
             .joinedload(Competency.criteria),
+            joinedload(StaffingRole.role_tests).joinedload(StaffingRoleTest.test),
         )
         .filter(StaffingRole.id == role_id)
         .first()
@@ -1981,3 +2059,850 @@ def upsert_employee_criterion_record(
         docs_map,
         is_required=bool(link.is_required) if link else None,
     )
+
+
+# ==================== ASSESSMENT TESTS & 1-ON-1 COMPARISON ====================
+
+
+def _resolve_test_state(
+    assignment: EmployeeTestAssignment | None,
+    test: AssessmentTest,
+    moodle_enr: MoodleEnrollment | None = None,
+    *,
+    min_score_override: float | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    ref_today = today or date.today()
+    min_score = float(min_score_override if min_score_override is not None else (test.passing_score or 70.0))
+
+    raw_status = assignment.status if assignment is not None else "not_assigned"
+    score: float | None = float(assignment.score) if (assignment is not None and assignment.score is not None) else None
+    completed_at = assignment.completed_at if assignment is not None else None
+    due_date = assignment.due_date if assignment is not None else None
+
+    # Синхронизация из MoodleEnrollment, если тест связан с курсом Moodle
+    if test.moodle_course_id is not None and moodle_enr is not None:
+        if moodle_enr.grade is not None and score is None:
+            score = round(float(moodle_enr.grade), 1)
+        if moodle_enr.status == "completed" or moodle_enr.completed_at is not None:
+            raw_status = "completed"
+            if completed_at is None:
+                completed_at = moodle_enr.completed_at
+            if score is None and moodle_enr.progress is not None:
+                score = round(float(moodle_enr.progress), 1)
+        elif moodle_enr.status == "in_progress" and raw_status in ("not_assigned", "assigned"):
+            raw_status = "in_progress"
+        elif raw_status == "not_assigned":
+            raw_status = "assigned"
+
+    is_overdue = bool(
+        raw_status in ("assigned", "in_progress", "overdue")
+        and due_date is not None
+        and due_date < ref_today
+    )
+    effective_status = "overdue" if is_overdue else raw_status
+
+    passed = bool(
+        effective_status == "completed"
+        and (score is None or score >= min_score)
+    )
+    failed = bool(
+        effective_status == "completed"
+        and score is not None
+        and score < min_score
+    )
+    is_lagging = bool(is_overdue or failed or effective_status in ("assigned", "in_progress"))
+
+    return {
+        "assignment_id": assignment.id if assignment is not None else None,
+        "status": effective_status,
+        "score": round(score, 1) if score is not None else None,
+        "min_score": round(min_score, 1),
+        "passed": passed,
+        "failed": failed,
+        "is_overdue": is_overdue,
+        "is_lagging": is_lagging,
+        "due_date": due_date.isoformat() if due_date else None,
+        "completed_at": completed_at.isoformat() if completed_at else None,
+        "notes": (assignment.notes or "") if assignment is not None else "",
+    }
+
+
+def _serialize_test_catalog_item(test: AssessmentTest, roles_count: int = 0) -> dict[str, Any]:
+    return {
+        "id": test.id,
+        "title": test.title,
+        "test_type": test.test_type,
+        "description": test.description or "",
+        "passing_score": float(test.passing_score if test.passing_score is not None else 70.0),
+        "moodle_course_id": test.moodle_course_id,
+        "moodle_course_name": test.moodle_course.fullname if test.moodle_course else None,
+        "is_active": bool(test.is_active),
+        "roles_count": roles_count,
+        "created_at": test.created_at.isoformat() if test.created_at else None,
+        "updated_at": test.updated_at.isoformat() if test.updated_at else None,
+    }
+
+
+@router.get("/tests")
+def list_assessment_tests(
+    test_type: Literal["all", "psychological", "professional"] = "all",
+    search: str | None = None,
+    include_inactive: bool = False,
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    del current_user
+    ensure_assessment_tables(db)
+    query = (
+        db.query(AssessmentTest)
+        .options(joinedload(AssessmentTest.moodle_course))
+        .order_by(AssessmentTest.test_type.asc(), AssessmentTest.title.asc(), AssessmentTest.id.asc())
+    )
+    if not include_inactive:
+        query = query.filter(AssessmentTest.is_active.is_(True))
+    if test_type != "all":
+        query = query.filter(AssessmentTest.test_type == test_type)
+    tests = query.all()
+    if search and search.strip():
+        needle = search.strip().casefold()
+        tests = [
+            t
+            for t in tests
+            if needle in (t.title or "").casefold() or needle in (t.description or "").casefold()
+        ]
+    role_counts = dict(
+        db.query(StaffingRoleTest.test_id, func.count(StaffingRoleTest.id))
+        .group_by(StaffingRoleTest.test_id)
+        .all()
+    )
+    return [_serialize_test_catalog_item(t, int(role_counts.get(t.id, 0))) for t in tests]
+
+
+@router.get("/tests/statistics")
+def get_assessment_tests_statistics(
+    test_type: Literal["all", "psychological", "professional"] = "all",
+    test_id: int | None = None,
+    attention_only: bool = False,
+    department_id: int | None = None,
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    """Статистика по психологическим и профессиональным тестам: кто прошёл, кто отстаёт."""
+    ensure_assessment_tables(db)
+    actor: User = current_user["user"]
+    today = date.today()
+
+    users_query = _visible_comparison_users(db, actor).filter(User.role.in_(["user", "manager"]))
+    if department_id is not None:
+        users_query = users_query.filter(User.department_id == department_id)
+    visible_users = users_query.order_by(User.last_name.asc(), User.first_name.asc()).all()
+    visible_by_id = {u.id: u for u in visible_users}
+    visible_ids = list(visible_by_id.keys())
+
+    dept_ids = list({u.department_id for u in visible_users if u.department_id is not None})
+    depts_by_id = (
+        {d.id: d.name for d in db.query(Department).filter(Department.id.in_(dept_ids)).all()}
+        if dept_ids
+        else {}
+    )
+
+    tests_query = (
+        db.query(AssessmentTest)
+        .options(joinedload(AssessmentTest.moodle_course))
+        .filter(AssessmentTest.is_active.is_(True))
+        .order_by(AssessmentTest.test_type.asc(), AssessmentTest.title.asc(), AssessmentTest.id.asc())
+    )
+    if test_type != "all":
+        tests_query = tests_query.filter(AssessmentTest.test_type == test_type)
+    tests = tests_query.all()
+
+    assignments = (
+        db.query(EmployeeTestAssignment)
+        .filter(EmployeeTestAssignment.user_id.in_(visible_ids))
+        .all()
+        if visible_ids
+        else []
+    )
+    assignments_by_test: dict[int, list[EmployeeTestAssignment]] = defaultdict(list)
+    for a in assignments:
+        assignments_by_test[a.test_id].append(a)
+
+    enrollments = (
+        db.query(MoodleEnrollment)
+        .filter(MoodleEnrollment.user_id.in_(visible_ids))
+        .all()
+        if visible_ids
+        else []
+    )
+    enr_map: dict[tuple[int, int], MoodleEnrollment] = {
+        (e.user_id, e.course_id): e for e in enrollments
+    }
+
+    role_links_by_test: dict[int, list[str]] = defaultdict(list)
+    for link in (
+        db.query(StaffingRoleTest)
+        .options(joinedload(StaffingRoleTest.staffing_role))
+        .all()
+    ):
+        if link.staffing_role is not None:
+            role_links_by_test[link.test_id].append(link.staffing_role.title)
+
+    test_summaries: list[dict[str, Any]] = []
+    rosters_by_test: dict[int, list[dict[str, Any]]] = {}
+
+    total_assignments = 0
+    total_completed = 0
+    total_passed = 0
+    total_overdue = 0
+    total_failed = 0
+    total_in_progress = 0
+    all_scores: list[float] = []
+
+    for test in tests:
+        t_assignments = assignments_by_test.get(test.id, [])
+        seen_uids = {a.user_id for a in t_assignments}
+        # Учитываем также MoodleEnrollment напрямую, если тест привязан к курсу Moodle
+        extra_uids: list[int] = []
+        if test.moodle_course_id is not None:
+            for uid in visible_ids:
+                if uid not in seen_uids and (uid, test.moodle_course_id) in enr_map:
+                    extra_uids.append(uid)
+
+        roster: list[dict[str, Any]] = []
+        t_passed = 0
+        t_failed = 0
+        t_overdue = 0
+        t_in_progress = 0
+        t_completed = 0
+        t_scores: list[float] = []
+
+        for a in t_assignments:
+            u = visible_by_id.get(a.user_id)
+            if u is None:
+                continue
+            m_enr = enr_map.get((u.id, test.moodle_course_id)) if test.moodle_course_id else None
+            st = _resolve_test_state(a, test, m_enr, today=today)
+            if st["status"] == "completed":
+                t_completed += 1
+            if st["passed"]:
+                t_passed += 1
+            if st["failed"]:
+                t_failed += 1
+            if st["is_overdue"]:
+                t_overdue += 1
+            if st["status"] in ("assigned", "in_progress"):
+                t_in_progress += 1
+            if st["score"] is not None:
+                t_scores.append(st["score"])
+                all_scores.append(st["score"])
+            roster.append({
+                "user_id": u.id,
+                "name": _user_display_name(u),
+                "email": u.email,
+                "department": depts_by_id.get(u.department_id, u.department or ""),
+                "position": u.position or "",
+                **st,
+            })
+
+        for uid in extra_uids:
+            u = visible_by_id[uid]
+            m_enr = enr_map.get((uid, test.moodle_course_id))
+            st = _resolve_test_state(None, test, m_enr, today=today)
+            if st["status"] == "completed":
+                t_completed += 1
+            if st["passed"]:
+                t_passed += 1
+            if st["failed"]:
+                t_failed += 1
+            if st["is_overdue"]:
+                t_overdue += 1
+            if st["status"] in ("assigned", "in_progress"):
+                t_in_progress += 1
+            if st["score"] is not None:
+                t_scores.append(st["score"])
+                all_scores.append(st["score"])
+            roster.append({
+                "user_id": u.id,
+                "name": _user_display_name(u),
+                "email": u.email,
+                "department": depts_by_id.get(u.department_id, u.department or ""),
+                "position": u.position or "",
+                **st,
+            })
+
+        # Сортируем: сначала отстающие (просроченные -> ниже порога -> в процессе/назначен), затем прошедшие
+        def _roster_sort_key(row: dict[str, Any]):
+            if row["is_overdue"]:
+                prio = 0
+            elif row["failed"]:
+                prio = 1
+            elif row["status"] in ("assigned", "in_progress"):
+                prio = 2
+            else:
+                prio = 3
+            return (prio, row["score"] if row["score"] is not None else -1.0, (row["name"] or "").casefold())
+
+        roster.sort(key=_roster_sort_key)
+        lagging_count = t_overdue + t_failed + t_in_progress
+        assigned_count = len(roster)
+        needs_attention = bool(t_overdue > 0 or t_failed > 0 or (assigned_count > 0 and t_passed < assigned_count))
+
+        total_assignments += assigned_count
+        total_completed += t_completed
+        total_passed += t_passed
+        total_overdue += t_overdue
+        total_failed += t_failed
+        total_in_progress += t_in_progress
+
+        summary_item = {
+            **_serialize_test_catalog_item(test, len(role_links_by_test.get(test.id, []))),
+            "linked_roles": role_links_by_test.get(test.id, []),
+            "assigned_count": assigned_count,
+            "completed_count": t_completed,
+            "passed_count": t_passed,
+            "failed_count": t_failed,
+            "overdue_count": t_overdue,
+            "in_progress_count": t_in_progress,
+            "lagging_count": lagging_count,
+            "completion_rate": round((t_passed / assigned_count) * 100) if assigned_count else None,
+            "avg_score": round(sum(t_scores) / len(t_scores), 1) if t_scores else None,
+            "needs_attention": needs_attention,
+        }
+        rosters_by_test[test.id] = roster
+        if not attention_only or needs_attention:
+            test_summaries.append(summary_item)
+
+    # Приоритет тестам с отстающими/просрочками
+    test_summaries.sort(
+        key=lambda item: (
+            0 if item["overdue_count"] > 0 or item["failed_count"] > 0 else (1 if item["lagging_count"] > 0 else 2),
+            -item["assigned_count"],
+            item["title"].casefold(),
+        )
+    )
+
+    selected_summary = None
+    if test_id is not None:
+        selected_summary = next((t for t in test_summaries if t["id"] == test_id), None)
+    if selected_summary is None and test_summaries:
+        selected_summary = test_summaries[0]
+
+    selected_detail = (
+        {
+            **selected_summary,
+            "employees": rosters_by_test.get(selected_summary["id"], []),
+        }
+        if selected_summary is not None
+        else None
+    )
+
+    return {
+        "summary": {
+            "total_tests": len(tests),
+            "psychological_tests": sum(1 for t in tests if t.test_type == "psychological"),
+            "professional_tests": sum(1 for t in tests if t.test_type == "professional"),
+            "total_assignments": total_assignments,
+            "completed_count": total_completed,
+            "passed_count": total_passed,
+            "failed_count": total_failed,
+            "overdue_count": total_overdue,
+            "in_progress_count": total_in_progress,
+            "lagging_count": total_overdue + total_failed + total_in_progress,
+            "avg_score": round(sum(all_scores) / len(all_scores), 1) if all_scores else None,
+        },
+        "tests": test_summaries,
+        "selected_test": selected_detail,
+    }
+
+
+@router.post("/tests", status_code=status.HTTP_201_CREATED)
+def create_assessment_test(
+    payload: AssessmentTestCreate,
+    current_user: dict = Depends(require_hr_or_admin),
+    db: Session = Depends(get_db),
+):
+    del current_user
+    ensure_assessment_tables(db)
+    if payload.moodle_course_id is not None:
+        if not db.query(MoodleCourseCache).filter(MoodleCourseCache.id == payload.moodle_course_id).first():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Курс Moodle #{payload.moodle_course_id} не найден в кэше",
+            )
+    test = AssessmentTest(
+        title=payload.title.strip(),
+        test_type=payload.test_type,
+        description=(payload.description or "").strip(),
+        passing_score=float(payload.passing_score),
+        moodle_course_id=payload.moodle_course_id,
+        is_active=bool(payload.is_active),
+    )
+    db.add(test)
+    db.commit()
+    loaded = (
+        db.query(AssessmentTest)
+        .options(joinedload(AssessmentTest.moodle_course))
+        .filter(AssessmentTest.id == test.id)
+        .first()
+    )
+    return _serialize_test_catalog_item(loaded, 0)
+
+
+@router.put("/tests/{test_id}")
+def update_assessment_test(
+    test_id: int,
+    payload: AssessmentTestUpdate,
+    current_user: dict = Depends(require_hr_or_admin),
+    db: Session = Depends(get_db),
+):
+    del current_user
+    ensure_assessment_tables(db)
+    test = (
+        db.query(AssessmentTest)
+        .options(joinedload(AssessmentTest.moodle_course))
+        .filter(AssessmentTest.id == test_id)
+        .first()
+    )
+    if not test:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Тест не найден")
+
+    fields = payload.model_fields_set
+    if "title" in fields and payload.title is not None:
+        test.title = payload.title.strip()
+    if "test_type" in fields and payload.test_type is not None:
+        test.test_type = payload.test_type
+    if "description" in fields and payload.description is not None:
+        test.description = payload.description.strip()
+    if "passing_score" in fields and payload.passing_score is not None:
+        test.passing_score = float(payload.passing_score)
+    if "is_active" in fields and payload.is_active is not None:
+        test.is_active = bool(payload.is_active)
+    if "moodle_course_id" in fields:
+        if payload.moodle_course_id is not None:
+            if not db.query(MoodleCourseCache).filter(MoodleCourseCache.id == payload.moodle_course_id).first():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Курс Moodle #{payload.moodle_course_id} не найден в кэше",
+                )
+        test.moodle_course_id = payload.moodle_course_id
+
+    db.commit()
+    db.refresh(test)
+    roles_count = db.query(func.count(StaffingRoleTest.id)).filter(StaffingRoleTest.test_id == test.id).scalar() or 0
+    return _serialize_test_catalog_item(test, int(roles_count))
+
+
+@router.delete("/tests/{test_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_assessment_test(
+    test_id: int,
+    current_user: dict = Depends(require_hr_or_admin),
+    db: Session = Depends(get_db),
+):
+    del current_user
+    ensure_assessment_tables(db)
+    test = db.query(AssessmentTest).filter(AssessmentTest.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Тест не найден")
+    db.delete(test)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/tests/{test_id}/assign", status_code=status.HTTP_201_CREATED)
+def assign_assessment_test(
+    test_id: int,
+    payload: TestAssignRequest,
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    ensure_assessment_tables(db)
+    actor: User = current_user["user"]
+    test = db.query(AssessmentTest).filter(AssessmentTest.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Тест не найден")
+
+    unique_ids = list(dict.fromkeys(payload.user_ids))
+    users = db.query(User).filter(User.id.in_(unique_ids), User.is_active.is_(True)).all()
+    users_by_id = {u.id: u for u in users}
+    missing = [uid for uid in unique_ids if uid not in users_by_id]
+    if missing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Пользователь не найден (id={missing[0]})")
+
+    if actor.role == "manager":
+        for u in users:
+            if not _can_manager_view_user(db, actor, u):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Сотрудник не относится к вашему подразделению",
+                )
+
+    created_count = 0
+    updated_count = 0
+    moodle_warnings: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    for uid in unique_ids:
+        u = users_by_id[uid]
+        existing = (
+            db.query(EmployeeTestAssignment)
+            .filter(EmployeeTestAssignment.user_id == uid, EmployeeTestAssignment.test_id == test_id)
+            .first()
+        )
+        if existing is None:
+            db.add(
+                EmployeeTestAssignment(
+                    user_id=uid,
+                    test_id=test_id,
+                    status="assigned",
+                    due_date=payload.due_date,
+                    assigned_by_id=actor.id,
+                    notes=(payload.notes or "").strip(),
+                )
+            )
+            created_count += 1
+        else:
+            if payload.due_date is not None:
+                existing.due_date = payload.due_date
+            if payload.notes and payload.notes.strip():
+                existing.notes = payload.notes.strip()
+            existing.assigned_by_id = actor.id
+            updated_count += 1
+
+        if payload.enrol_moodle and test.moodle_course_id is not None:
+            existing_enr = (
+                db.query(MoodleEnrollment)
+                .filter(MoodleEnrollment.user_id == uid, MoodleEnrollment.course_id == test.moodle_course_id)
+                .first()
+            )
+            due_utc = (
+                datetime(payload.due_date.year, payload.due_date.month, payload.due_date.day, 23, 59, 59, tzinfo=timezone.utc)
+                if payload.due_date
+                else None
+            )
+            if existing_enr is None:
+                db.add(
+                    MoodleEnrollment(
+                        user_id=uid,
+                        course_id=test.moodle_course_id,
+                        enrolled_at=now,
+                        due_at=due_utc,
+                        mandatory=True,
+                        status="not_started",
+                        progress=0.0,
+                    )
+                )
+            elif due_utc is not None:
+                existing_enr.due_at = due_utc
+
+            if moodle_sync_enabled():
+                if u.moodle_id:
+                    try:
+                        enrol_user_in_moodle_course(
+                            moodle_user_id=u.moodle_id,
+                            course_id=test.moodle_course_id,
+                            timeend=int(due_utc.timestamp()) if due_utc else None,
+                        )
+                    except Exception as exc:
+                        moodle_warnings.append(f"{_user_display_name(u)}: {exc}")
+                else:
+                    moodle_warnings.append(f"{_user_display_name(u)}: не привязан Moodle ID (создано локальное назначение)")
+
+    db.commit()
+    return {
+        "test_id": test_id,
+        "assigned_new": created_count,
+        "updated_existing": updated_count,
+        "moodle_warnings": moodle_warnings,
+    }
+
+
+@router.patch("/test-assignments/{assignment_id}")
+def patch_test_assignment(
+    assignment_id: int,
+    payload: TestAssignmentPatchRequest,
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    ensure_assessment_tables(db)
+    actor: User = current_user["user"]
+    assignment = (
+        db.query(EmployeeTestAssignment)
+        .options(joinedload(EmployeeTestAssignment.user), joinedload(EmployeeTestAssignment.test))
+        .filter(EmployeeTestAssignment.id == assignment_id)
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Назначение теста не найдено")
+
+    if actor.role == "manager" and assignment.user and not _can_manager_view_user(db, actor, assignment.user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Сотрудник не относится к вашему подразделению")
+
+    fields = payload.model_fields_set
+    if "score" in fields:
+        assignment.score = float(payload.score) if payload.score is not None else None
+        if payload.score is not None and "status" not in fields:
+            assignment.status = "completed"
+            assignment.completed_at = datetime.now(timezone.utc)
+    if "status" in fields and payload.status is not None:
+        assignment.status = payload.status
+        if payload.status == "completed":
+            if assignment.completed_at is None:
+                assignment.completed_at = datetime.now(timezone.utc)
+        else:
+            assignment.completed_at = None
+    if "due_date" in fields:
+        assignment.due_date = payload.due_date
+    if "notes" in fields and payload.notes is not None:
+        assignment.notes = payload.notes.strip()
+
+    db.commit()
+    db.refresh(assignment)
+    m_enr = (
+        db.query(MoodleEnrollment)
+        .filter(
+            MoodleEnrollment.user_id == assignment.user_id,
+            MoodleEnrollment.course_id == assignment.test.moodle_course_id,
+        )
+        .first()
+        if (assignment.test and assignment.test.moodle_course_id)
+        else None
+    )
+    return {
+        "id": assignment.id,
+        "user_id": assignment.user_id,
+        "test_id": assignment.test_id,
+        **_resolve_test_state(assignment, assignment.test, m_enr),
+    }
+
+
+@router.delete("/test-assignments/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_test_assignment(
+    assignment_id: int,
+    current_user: dict = Depends(require_hr_or_admin),
+    db: Session = Depends(get_db),
+):
+    del current_user
+    ensure_assessment_tables(db)
+    assignment = db.query(EmployeeTestAssignment).filter(EmployeeTestAssignment.id == assignment_id).first()
+    if not assignment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Назначение теста не найдено")
+    db.delete(assignment)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/employees/compare")
+def compare_employees_for_target_role(
+    target_role_id: int = Query(..., ge=1),
+    user_ids: str = Query(..., description="ID сотрудников через запятую (например, 2,3)"),
+    current_user: dict = Depends(require_management_or_hr),
+    db: Session = Depends(get_db),
+):
+    """Сравнение сотрудников 1-на-1 (до 4 человек) под выбранную желаемую/целевую должность с тестами."""
+    ensure_assessment_tables(db)
+    actor: User = current_user["user"]
+    today = date.today()
+
+    parsed_ids: list[int] = []
+    for raw in user_ids.split(","):
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        try:
+            uid = int(cleaned)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Некорректный формат списка user_ids") from None
+        if uid not in parsed_ids:
+            parsed_ids.append(uid)
+
+    if not parsed_ids:
+        raise HTTPException(status_code=400, detail="Укажите хотя бы одного сотрудника для сравнения")
+    if len(parsed_ids) > 4:
+        raise HTTPException(status_code=400, detail="За один раз можно сравнить не более 4 сотрудников")
+
+    role = _comparison_role(db, target_role_id)
+    users = (
+        _visible_comparison_users(db, actor)
+        .filter(User.id.in_(parsed_ids))
+        .all()
+    )
+    users_by_id = {u.id: u for u in users}
+    ordered_users = [users_by_id[uid] for uid in parsed_ids if uid in users_by_id]
+    if len(ordered_users) != len(parsed_ids):
+        raise HTTPException(status_code=404, detail="Один или несколько выбранных сотрудников не найдены или недоступны")
+
+    roles_by_id, depts_by_id, docs_by_user, records_by_user, enrollments_by_user = _load_comparison_data(db, ordered_users)
+
+    all_assignments = (
+        db.query(EmployeeTestAssignment)
+        .options(joinedload(EmployeeTestAssignment.test))
+        .filter(EmployeeTestAssignment.user_id.in_(parsed_ids))
+        .all()
+    )
+    assignments_by_user: dict[int, dict[int, EmployeeTestAssignment]] = defaultdict(dict)
+    for a in all_assignments:
+        assignments_by_user[a.user_id][a.test_id] = a
+
+    role_tests = [link for link in (role.role_tests or []) if link.test is not None]
+    role_test_ids = {link.test_id for link in role_tests}
+
+    candidates_out: list[dict[str, Any]] = []
+    for u in ordered_users:
+        u_records = records_by_user.get(u.id, {})
+        u_enrollments = enrollments_by_user.get(u.id, {})
+        u_docs = docs_by_user.get(u.id, {})
+        u_assignments = assignments_by_user.get(u.id, {})
+
+        gap_eval = evaluate_role_gap(role, u, u_records, u_enrollments, u_docs, today=today)
+        comp_readiness = gap_eval["readiness_percent"]  # int | None
+
+        role_test_results: list[dict[str, Any]] = []
+        for link in role_tests:
+            test = link.test
+            m_enr = u_enrollments.get(test.moodle_course_id) if test.moodle_course_id else None
+            st = _resolve_test_state(
+                u_assignments.get(test.id),
+                test,
+                m_enr,
+                min_score_override=link.min_score,
+                today=today,
+            )
+            role_test_results.append({
+                "test_id": test.id,
+                "title": test.title,
+                "test_type": test.test_type,
+                "is_required": bool(link.is_required),
+                "moodle_course_id": test.moodle_course_id,
+                **st,
+            })
+
+        other_tests: list[dict[str, Any]] = []
+        for tid, a in u_assignments.items():
+            if tid in role_test_ids or a.test is None:
+                continue
+            m_enr = u_enrollments.get(a.test.moodle_course_id) if a.test.moodle_course_id else None
+            st = _resolve_test_state(a, a.test, m_enr, today=today)
+            other_tests.append({
+                "test_id": a.test.id,
+                "title": a.test.title,
+                "test_type": a.test.test_type,
+                **st,
+            })
+
+        # Расчёт готовности по тестам целевой должности
+        req_tests = [t for t in role_test_results if t["is_required"]]
+        scored_tests = req_tests if req_tests else role_test_results
+        if scored_tests:
+            tests_passed_count = sum(1 for t in scored_tests if t["passed"])
+            tests_readiness = round((tests_passed_count / len(scored_tests)) * 100)
+        else:
+            tests_passed_count = 0
+            tests_readiness = None
+
+        # Итоговый индекс соответствия целевой должности (компетенции + формальные + тесты)
+        components: list[tuple[float, float]] = []
+        if comp_readiness is not None:
+            components.append((float(comp_readiness), 0.55 if tests_readiness is not None else 0.8))
+        formal_checks = gap_eval["formal"]["checks"]
+        if formal_checks:
+            formal_pct = (gap_eval["formal"]["matched"] / len(formal_checks)) * 100.0
+            components.append((formal_pct, 0.15 if tests_readiness is not None else 0.2))
+        if tests_readiness is not None:
+            components.append((float(tests_readiness), 0.30))
+
+        if components:
+            weight_sum = sum(w for _, w in components)
+            overall_fit = round(sum(val * w for val, w in components) / weight_sum)
+        else:
+            overall_fit = None
+
+        scored_values = [t["score"] for t in role_test_results if t["score"] is not None]
+        avg_test_score = round(sum(scored_values) / len(scored_values), 1) if scored_values else None
+
+        current_role = roles_by_id.get(u.staffing_role_id) if u.staffing_role_id else None
+        dept_name = depts_by_id[u.department_id].name if u.department_id in depts_by_id else (u.department or "")
+
+        candidates_out.append({
+            "user_id": u.id,
+            "first_name": u.first_name,
+            "last_name": u.last_name,
+            "name": _user_display_name(u),
+            "email": u.email,
+            "department_id": u.department_id,
+            "department": dept_name,
+            "current_role_id": u.staffing_role_id,
+            "current_role_title": current_role.title if current_role else (u.position or "Должность не указана"),
+            "is_already_on_target_role": bool(u.staffing_role_id == role.id),
+            "experience_years": u.experience_years,
+            "education_level": u.education_level,
+            "age": calculate_age(u.birth_date),
+            "overall_fit_percent": overall_fit,
+            "competency_readiness_percent": comp_readiness,
+            "tests_readiness_percent": tests_readiness,
+            "tests_passed_count": tests_passed_count,
+            "tests_total_count": len(scored_tests),
+            "avg_test_score": avg_test_score,
+            "formal": gap_eval["formal"],
+            "competencies": gap_eval["competencies"],
+            "gaps_summary": gap_eval["gaps_summary"],
+            "role_tests": role_test_results,
+            "other_tests": other_tests,
+        })
+
+    # Определение лучшего кандидата под целевую должность
+    recommended_user_id: int | None = None
+    recommendation_reason: str | None = None
+    if len(candidates_out) >= 2:
+        ranked = sorted(
+            candidates_out,
+            key=lambda c: (
+                c["overall_fit_percent"] if c["overall_fit_percent"] is not None else -1,
+                c["competency_readiness_percent"] if c["competency_readiness_percent"] is not None else -1,
+                c["tests_readiness_percent"] if c["tests_readiness_percent"] is not None else -1,
+                c["avg_test_score"] if c["avg_test_score"] is not None else -1.0,
+                -int(c["gaps_summary"]["total_blocking_gaps"]),
+            ),
+            reverse=True,
+        )
+        top1, top2 = ranked[0], ranked[1]
+        score1 = top1["overall_fit_percent"]
+        score2 = top2["overall_fit_percent"]
+        if score1 is not None and (score2 is None or score1 > score2):
+            recommended_user_id = top1["user_id"]
+            reasons: list[str] = [f"итоговое соответствие {score1}% против {score2 if score2 is not None else 0}%"]
+            if (top1["competency_readiness_percent"] or 0) > (top2["competency_readiness_percent"] or 0):
+                reasons.append(
+                    f"компетенции {top1['competency_readiness_percent']}% vs {top2['competency_readiness_percent'] or 0}%"
+                )
+            if top1["tests_readiness_percent"] is not None and (
+                top2["tests_readiness_percent"] is None
+                or top1["tests_readiness_percent"] > top2["tests_readiness_percent"]
+            ):
+                reasons.append(
+                    f"тесты должности {top1['tests_passed_count']}/{top1['tests_total_count']}"
+                )
+            recommendation_reason = f"Лучше подходит {top1['name']}: {', '.join(reasons)}."
+        elif score1 is not None and score1 == score2:
+            if (top1["avg_test_score"] or -1) > (top2["avg_test_score"] or -1):
+                recommended_user_id = top1["user_id"]
+                recommendation_reason = (
+                    f"При равном индексе ({score1}%) у {top1['name']} выше средний балл по тестам "
+                    f"({top1['avg_test_score']}% против {top2['avg_test_score'] or 0}%)."
+                )
+            else:
+                recommendation_reason = f"Кандидаты показывают равную готовность к должности ({score1}%)."
+
+    filled_count = (
+        db.query(func.count(User.id))
+        .filter(User.staffing_role_id == role.id, User.is_active.is_(True))
+        .scalar()
+        or 0
+    )
+
+    return {
+        "target_role": _serialize_staffing_role(role, int(filled_count)),
+        "candidates": candidates_out,
+        "recommended_user_id": recommended_user_id,
+        "recommendation_reason": recommendation_reason,
+    }

@@ -4,6 +4,7 @@ import { gsap } from 'gsap';
 import { API_BASE_URL, useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { buildAnalyticsQuery, trendLabelIndexes } from '../utils/hrAnalytics.js';
+import TestStatisticsSection from '../components/hr/TestStatisticsSection.jsx';
 import styles from '../styles/StatisticsPage.module.css';
 
 const paths = {
@@ -178,6 +179,7 @@ export default function StatisticsPage() {
           </div>
         )}
       </section>
+      <TestStatisticsSection />
     </>}
     {drawer&&<DetailDrawer title={drawer.title||metricConfig[drawer.id]?.title} config={metricConfig[drawer.id]} data={drawer.data} loading={drawer.loading} error={drawer.error} onClose={closeDrawer}/>} </main>;
 }

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useApi } from '../../api/client.js';
-import { ChevronIcon, SearchIcon } from '../DashboardIcons.jsx';
+import { ChevronIcon, CompareIcon, SearchIcon } from '../DashboardIcons.jsx';
 import {
   formatExperienceYears,
   getInitials,
@@ -158,6 +158,17 @@ export default function EmployeesDirectorySection({
           </option>
         ))}
       </select>
+
+      {staffingRoles.length > 0 && (
+        <button
+          type="button"
+          className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+          onClick={() => navigate(`/hr/staffing/${roleFilter && roleFilter !== 'unassigned' ? roleFilter : staffingRoles[0].id}/compare?mode=1on1`)}
+        >
+          <CompareIcon size={14} />
+          <span>Сравнить 1-на-1</span>
+        </button>
+      )}
     </>
   );
 

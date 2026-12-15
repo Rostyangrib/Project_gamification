@@ -190,3 +190,159 @@ def test_matrix_query_count_does_not_grow_per_employee(client, seeded_db):
     ])
     db.commit()
     assert query_count(11) == baseline
+
+
+def test_target_role_1on1_comparison_with_psych_tests_and_statistics(client, seeded_db):
+    from database import Department
+    from tests.test_hr_staffing_competencies import _make_user
+
+    db = seeded_db["db"]
+    manager = seeded_db["manager"]
+    employee = seeded_db["employee"]
+
+    dept = Department(name="Разработка", manager_id=manager.id)
+    other_dept = Department(name="Маркетинг")
+    db.add_all([dept, other_dept])
+    db.flush()
+
+    hr = _make_user(db, username="cmp_hr", email="cmp_hr@example.com", role="hr")
+    cand_a = _make_user(
+        db, username="cand_a", email="cand_a@example.com", role="user",
+        department_id=dept.id, manager_id=manager.id,
+    )
+    cand_a.position = "Backend-разработчик"
+    cand_a.experience_years = 4.0
+    cand_a.education_level = "Высшее"
+    cand_b = _make_user(
+        db, username="cand_b", email="cand_b@example.com", role="user",
+        department_id=dept.id, manager_id=manager.id,
+    )
+    cand_b.position = "Backend-разработчик"
+    cand_b.experience_years = 1.5
+    cand_b.education_level = "Высшее"
+    outsider = _make_user(
+        db, username="outsider_cmp", email="outsider_cmp@example.com", role="user",
+        department_id=other_dept.id,
+    )
+    db.commit()
+
+    # 1. Создаём психологический и профессиональный тесты
+    t_psych = client.post(
+        "/hr/tests",
+        headers=auth_headers(hr),
+        json={"title": "Тест на лидерство", "test_type": "psychological", "passing_score": 75},
+    )
+    assert t_psych.status_code == 201, t_psych.text
+    psych_id = t_psych.json()["id"]
+
+    t_prof = client.post(
+        "/hr/tests",
+        headers=auth_headers(hr),
+        json={"title": "Архитектура систем", "test_type": "professional", "passing_score": 70},
+    )
+    assert t_prof.status_code == 201, t_prof.text
+    prof_id = t_prof.json()["id"]
+
+    # 2. Создаём желаемую (целевую) должность «Тимлид» и привязываем оба теста
+    role_resp = client.post(
+        "/hr/staffing-roles",
+        headers=auth_headers(hr),
+        json={
+            "title": "Тимлид",
+            "department_id": dept.id,
+            "headcount": 1,
+            "req_experience_years": 3.0,
+            "tests": [
+                {"test_id": psych_id, "is_required": True, "min_score": 75},
+                {"test_id": prof_id, "is_required": True, "min_score": 70},
+            ],
+        },
+    )
+    assert role_resp.status_code == 201, role_resp.text
+    target_role = role_resp.json()
+    assert len(target_role["tests"]) == 2
+
+    # 3. Назначаем тесты кандидатам и проставляем результаты
+    assign_psych = client.post(
+        f"/hr/tests/{psych_id}/assign",
+        headers=auth_headers(manager),
+        json={"user_ids": [cand_a.id, cand_b.id], "due_date": "2025-01-01"},
+    )
+    assert assign_psych.status_code == 201, assign_psych.text
+
+    assign_prof = client.post(
+        f"/hr/tests/{prof_id}/assign",
+        headers=auth_headers(hr),
+        json={"user_ids": [cand_a.id, cand_b.id, outsider.id]},
+    )
+    assert assign_prof.status_code == 201, assign_prof.text
+
+    # Через статистику получаем assignment_id и вносим результаты:
+    # cand_a прошёл тест на лидерство (88%) и архитектуру (80%); cand_b провалил архитектуру (55%) и просрочил лидерство
+    stats_before = client.get(f"/hr/tests/statistics?test_id={psych_id}", headers=auth_headers(hr))
+    assert stats_before.status_code == 200, stats_before.text
+    psych_roster = stats_before.json()["selected_test"]["employees"]
+    a_psych_aid = next(e["assignment_id"] for e in psych_roster if e["user_id"] == cand_a.id)
+
+    assert client.patch(
+        f"/hr/test-assignments/{a_psych_aid}",
+        headers=auth_headers(manager),
+        json={"status": "completed", "score": 88},
+    ).status_code == 200
+
+    stats_prof = client.get(f"/hr/tests/statistics?test_id={prof_id}", headers=auth_headers(hr))
+    prof_roster = stats_prof.json()["selected_test"]["employees"]
+    a_prof_aid = next(e["assignment_id"] for e in prof_roster if e["user_id"] == cand_a.id)
+    b_prof_aid = next(e["assignment_id"] for e in prof_roster if e["user_id"] == cand_b.id)
+
+    assert client.patch(
+        f"/hr/test-assignments/{a_prof_aid}",
+        headers=auth_headers(hr),
+        json={"status": "completed", "score": 80},
+    ).status_code == 200
+    assert client.patch(
+        f"/hr/test-assignments/{b_prof_aid}",
+        headers=auth_headers(hr),
+        json={"status": "completed", "score": 55},
+    ).status_code == 200
+
+    # 4. Сравнение 1-на-1 под целевую должность «Тимлид»
+    cmp_resp = client.get(
+        f"/hr/employees/compare?target_role_id={target_role['id']}&user_ids={cand_a.id},{cand_b.id}",
+        headers=auth_headers(manager),
+    )
+    assert cmp_resp.status_code == 200, cmp_resp.text
+    cmp_data = cmp_resp.json()
+    assert cmp_data["target_role"]["title"] == "Тимлид"
+    assert cmp_data["recommended_user_id"] == cand_a.id
+    assert "Лучше подходит" in cmp_data["recommendation_reason"]
+
+    c_a = next(c for c in cmp_data["candidates"] if c["user_id"] == cand_a.id)
+    c_b = next(c for c in cmp_data["candidates"] if c["user_id"] == cand_b.id)
+    assert c_a["tests_passed_count"] == 2 and c_a["tests_readiness_percent"] == 100
+    assert c_b["tests_passed_count"] == 0 and c_b["tests_readiness_percent"] == 0
+    assert c_a["overall_fit_percent"] > c_b["overall_fit_percent"]
+
+    # 5. Проверка статистики по психологическим/профессиональным тестам и RBAC
+    psych_stats = client.get(
+        "/hr/tests/statistics?test_type=psychological&attention_only=true",
+        headers=auth_headers(manager),
+    )
+    assert psych_stats.status_code == 200
+    ps_data = psych_stats.json()
+    assert len(ps_data["tests"]) == 1
+    assert ps_data["selected_test"]["passed_count"] == 1
+    assert ps_data["selected_test"]["overdue_count"] == 1
+    assert ps_data["selected_test"]["employees"][0]["user_id"] == cand_b.id  # отстающий первым
+
+    # Руководитель не видит outsider из другого отдела
+    mgr_prof_stats = client.get(f"/hr/tests/statistics?test_id={prof_id}", headers=auth_headers(manager)).json()
+    mgr_prof_uids = {e["user_id"] for e in mgr_prof_stats["selected_test"]["employees"]}
+    assert outsider.id not in mgr_prof_uids
+
+    # Обычный сотрудник получает 403
+    assert client.get("/hr/tests/statistics", headers=auth_headers(employee)).status_code == 403
+    assert client.get(
+        f"/hr/employees/compare?target_role_id={target_role['id']}&user_ids={cand_a.id},{cand_b.id}",
+        headers=auth_headers(employee),
+    ).status_code == 403

@@ -435,6 +435,12 @@ class StaffingRole(Base):
         cascade="all, delete-orphan",
         order_by="StaffingRoleCompetency.priority, StaffingRoleCompetency.id",
     )
+    role_tests = relationship(
+        "StaffingRoleTest",
+        back_populates="staffing_role",
+        cascade="all, delete-orphan",
+        order_by="StaffingRoleTest.id",
+    )
 
 
 class Competency(Base):
@@ -652,10 +658,132 @@ class DevelopmentPlanItem(Base):
     confirmed_by = relationship("User", foreign_keys=[confirmed_by_id])
 
 
+class AssessmentTest(Base):
+    """Справочник тестов (психологических и профессиональных), опционально связанных с Moodle."""
+
+    __tablename__ = "assessment_tests"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(255), nullable=False)
+    test_type = Column(String(32), nullable=False, default="psychological", server_default="psychological", index=True)
+    description = Column(Text, nullable=False, default="", server_default="")
+    passing_score = Column(Float, nullable=False, default=70.0, server_default="70")
+    moodle_course_id = Column(Integer, ForeignKey("moodle_courses_cache.id", ondelete="SET NULL"), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    moodle_course = relationship("MoodleCourseCache")
+    role_links = relationship(
+        "StaffingRoleTest",
+        back_populates="test",
+        cascade="all, delete-orphan",
+    )
+    assignments = relationship(
+        "EmployeeTestAssignment",
+        back_populates="test",
+        cascade="all, delete-orphan",
+    )
+
+
+class StaffingRoleTest(Base):
+    """Привязка психологических и профессиональных тестов к целевой должности."""
+
+    __tablename__ = "staffing_role_tests"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    staffing_role_id = Column(Integer, ForeignKey("staffing_roles.id", ondelete="CASCADE"), nullable=False, index=True)
+    test_id = Column(Integer, ForeignKey("assessment_tests.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_required = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    min_score = Column(Float, nullable=True)
+
+    __table_args__ = (UniqueConstraint("staffing_role_id", "test_id", name="uq_staffing_role_test"),)
+
+    staffing_role = relationship("StaffingRole", back_populates="role_tests")
+    test = relationship("AssessmentTest", back_populates="role_links")
+
+
+class EmployeeTestAssignment(Base):
+    """Назначение и результат прохождения теста сотрудником."""
+
+    __tablename__ = "employee_test_assignments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    test_id = Column(Integer, ForeignKey("assessment_tests.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(24), nullable=False, default="assigned", server_default="assigned", index=True)
+    score = Column(Float, nullable=True)
+    due_date = Column(Date, nullable=True)
+    assigned_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    assigned_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    notes = Column(Text, nullable=False, default="", server_default="")
+
+    __table_args__ = (UniqueConstraint("user_id", "test_id", name="uq_employee_test_assignment"),)
+
+    user = relationship("User", foreign_keys=[user_id])
+    test = relationship("AssessmentTest", back_populates="assignments")
+    assigned_by = relationship("User", foreign_keys=[assigned_by_id])
+
+
+DEFAULT_ASSESSMENT_TESTS = [
+    {
+        "title": "Тест на лидерство и управление командой",
+        "test_type": "psychological",
+        "description": "Оценка лидерского потенциала, стиля управления и готовности руководить командой.",
+        "passing_score": 75.0,
+    },
+    {
+        "title": "Стрессоустойчивость и командное взаимодействие",
+        "test_type": "psychological",
+        "description": "Диагностика устойчивости к нагрузкам, конфликтологии и коммуникации в коллективе.",
+        "passing_score": 70.0,
+    },
+    {
+        "title": "Профильное техническое тестирование",
+        "test_type": "professional",
+        "description": "Проверка прикладных профессиональных знаний и практических навыков по специальности.",
+        "passing_score": 70.0,
+    },
+]
+
+
+_ENSURED_ASSESSMENT_BINDS: set[int] = set()
+
+
+def ensure_assessment_tables(db: Session, *, seed_defaults: bool = True) -> None:
+    """Идемпотентно создаёт таблицы тестов (работает на живой БД без пересборки контейнера)."""
+    if os.getenv("TESTING", "false").lower() == "true":
+        return
+    bind = db.get_bind()
+    bind_key = id(bind)
+    if bind_key not in _ENSURED_ASSESSMENT_BINDS:
+        Base.metadata.create_all(
+            bind=bind,
+            tables=[
+                AssessmentTest.__table__,
+                StaffingRoleTest.__table__,
+                EmployeeTestAssignment.__table__,
+            ],
+            checkfirst=True,
+        )
+        _ENSURED_ASSESSMENT_BINDS.add(bind_key)
+
+    if seed_defaults and db.query(AssessmentTest.id).first() is None:
+        for item in DEFAULT_ASSESSMENT_TESTS:
+            db.add(AssessmentTest(**item))
+        db.commit()
+
+
 SEED_USERS = [
     dict(first_name="Admin", last_name="Admin", username="admin", email="admin@admin.com", role="admin", department="IT", clearance_level=5, location="office"),
-    dict(first_name="u1_name", last_name="u1_lastname", username="u1", email="u1@user.com", role="user", department="IT", clearance_level=3, location="office"),
-    dict(first_name="u2_name", last_name="u2_lastname", username="u2", email="u2@user.com", role="user", department="IT", clearance_level=3, location="vpn"),
+    dict(first_name="Алексей", last_name="Козлов", username="u1", email="u1@user.com", role="user", department="IT", clearance_level=3, location="office"),
+    dict(first_name="Сергей", last_name="Морозов", username="u2", email="u2@user.com", role="user", department="IT", clearance_level=3, location="vpn"),
     dict(first_name="sss", last_name="ssss", username="sss", email="sss@ss.s", role="admin", department="IT", clearance_level=5, location="office"),
     dict(first_name="Анна", last_name="Иванова", username="manager", email="manager@work.com", role="manager", department="IT", clearance_level=4, location="office"),
     dict(first_name="Ольга", last_name="Смирнова", username="hr", email="hr@work.com", role="hr", department="HR", clearance_level=4, location="office"),
@@ -1147,6 +1275,7 @@ def init_db() -> None:
         _migrate_organization(db)
         _migrate_hr_competencies(db)
         _migrate_development_plans(db)
+        ensure_assessment_tables(db)
         _configure_overdue_job(db)
 
         if os.getenv("RESET_DB_ON_START", "false").lower() == "true":

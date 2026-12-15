@@ -38,6 +38,12 @@ const EMPTY_FORM = {
   req_education: '',
   extra_requirements: '',
   competencies: [],
+  tests: [],
+};
+
+const TEST_TYPE_LABELS = {
+  psychological: 'Психологический',
+  professional: 'Профессиональный',
 };
 
 const AVATAR_TONES = [
@@ -140,6 +146,7 @@ export default function StaffingRolesSection({
 
   const [roles, setRoles] = useState([]);
   const [allCompetencies, setAllCompetencies] = useState([]);
+  const [allTests, setAllTests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
@@ -164,19 +171,25 @@ export default function StaffingRolesSection({
   const [saving, setSaving] = useState(false);
   const [compSearch, setCompSearch] = useState('');
   const [selectedCompId, setSelectedCompId] = useState('');
+  const [selectedTestId, setSelectedTestId] = useState('');
+  const [quickTestOpen, setQuickTestOpen] = useState(false);
+  const [quickTestForm, setQuickTestForm] = useState({ title: '', test_type: 'psychological', passing_score: '70' });
+  const [creatingQuickTest, setCreatingQuickTest] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [rolesData, compsData] = await Promise.all([
+      const [rolesData, compsData, testsData] = await Promise.all([
         api.get('/hr/staffing-roles'),
         api.get('/hr/competencies'),
+        api.get('/hr/tests').catch(() => []),
       ]);
       const list = Array.isArray(rolesData) ? rolesData : [];
       setRoles(list);
       setAllCompetencies(Array.isArray(compsData) ? compsData : []);
+      setAllTests(Array.isArray(testsData) ? testsData : []);
       onCountChange?.(list.length);
       onRolesChange?.(list);
     } catch (error) {
@@ -362,12 +375,19 @@ export default function StaffingRolesSection({
     });
   }, [allCompetencies, form.competencies, compSearch]);
 
+  const availableTests = useMemo(() => {
+    const attached = new Set((form.tests || []).map((item) => item.test_id));
+    return allTests.filter((t) => !attached.has(t.id));
+  }, [allTests, form.tests]);
+
   const openCreateDrawer = useCallback(() => {
     setEditingRole(null);
     setForm(EMPTY_FORM);
     setFieldErrors({});
     setCompSearch('');
     setSelectedCompId('');
+    setSelectedTestId('');
+    setQuickTestOpen(false);
     setDrawerOpen(true);
   }, []);
 
@@ -393,10 +413,20 @@ export default function StaffingRolesSection({
         is_required: Boolean(link.is_required),
         priority: link.priority ?? index,
       })),
+      tests: (role.tests || []).map((link) => ({
+        test_id: link.test_id,
+        title: link.title,
+        test_type: link.test_type || 'psychological',
+        passing_score: link.passing_score ?? 70,
+        min_score: link.min_score ?? '',
+        is_required: Boolean(link.is_required),
+      })),
     });
     setFieldErrors({});
     setCompSearch('');
     setSelectedCompId('');
+    setSelectedTestId('');
+    setQuickTestOpen(false);
     setDrawerOpen(true);
   };
 
@@ -447,6 +477,96 @@ export default function StaffingRolesSection({
     }));
   };
 
+  const handleAttachTest = (testIdValue) => {
+    const id = Number(testIdValue || selectedTestId);
+    if (!id) return;
+    const test = allTests.find((t) => t.id === id);
+    if (!test) return;
+    setForm((prev) => ({
+      ...prev,
+      tests: [
+        ...(prev.tests || []),
+        {
+          test_id: test.id,
+          title: test.title,
+          test_type: test.test_type || 'psychological',
+          passing_score: test.passing_score ?? 70,
+          min_score: '',
+          is_required: true,
+        },
+      ],
+    }));
+    setSelectedTestId('');
+  };
+
+  const handleCreateQuickTest = async () => {
+    const title = quickTestForm.title.trim();
+    if (!title) {
+      toast.error('Введите название теста');
+      return;
+    }
+    const passing = Number(quickTestForm.passing_score);
+    if (!Number.isFinite(passing) || passing < 0 || passing > 100) {
+      toast.error('Проходной балл должен быть от 0 до 100');
+      return;
+    }
+    setCreatingQuickTest(true);
+    try {
+      const created = await api.post('/hr/tests', {
+        title,
+        test_type: quickTestForm.test_type,
+        passing_score: passing,
+      });
+      setAllTests((prev) => [...prev, created]);
+      setForm((prev) => ({
+        ...prev,
+        tests: [
+          ...(prev.tests || []),
+          {
+            test_id: created.id,
+            title: created.title,
+            test_type: created.test_type,
+            passing_score: created.passing_score,
+            min_score: '',
+            is_required: true,
+          },
+        ],
+      }));
+      setQuickTestForm({ title: '', test_type: 'psychological', passing_score: '70' });
+      setQuickTestOpen(false);
+      toast.success(`Тест «${created.title}» создан и добавлен к роли`);
+    } catch (err) {
+      toast.error(err?.message || 'Не удалось создать тест');
+    } finally {
+      setCreatingQuickTest(false);
+    }
+  };
+
+  const handleToggleTestRequired = (testId, isRequired) => {
+    setForm((prev) => ({
+      ...prev,
+      tests: (prev.tests || []).map((item) =>
+        item.test_id === testId ? { ...item, is_required: isRequired } : item,
+      ),
+    }));
+  };
+
+  const handleTestMinScoreChange = (testId, value) => {
+    setForm((prev) => ({
+      ...prev,
+      tests: (prev.tests || []).map((item) =>
+        item.test_id === testId ? { ...item, min_score: value } : item,
+      ),
+    }));
+  };
+
+  const handleRemoveTest = (testId) => {
+    setForm((prev) => ({
+      ...prev,
+      tests: (prev.tests || []).filter((item) => item.test_id !== testId),
+    }));
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     const check = validateStaffingRoleForm(form);
@@ -472,6 +592,11 @@ export default function StaffingRolesSection({
         competency_id: item.competency_id,
         is_required: Boolean(item.is_required),
         priority: idx,
+      })),
+      tests: (form.tests || []).map((item) => ({
+        test_id: item.test_id,
+        is_required: Boolean(item.is_required),
+        min_score: toNullableFloat(item.min_score),
       })),
     };
 
@@ -833,6 +958,42 @@ export default function StaffingRolesSection({
                   ) : (
                     <p className={styles.inspectorEmptyText}>
                       Компетенции к этой должности ещё не привязаны.
+                    </p>
+                  )}
+                </section>
+
+                <section className={styles.inspectorSection}>
+                  <h3 className={styles.inspectorSectionTitle}>Тесты должности (психологические и профильные)</h3>
+                  {(selectedRole.tests || []).length > 0 ? (
+                    <table className={styles.inspectorCompTable}>
+                      <tbody>
+                        {selectedRole.tests.map((test) => (
+                          <tr key={test.test_id}>
+                            <td className={styles.inspectorCompName}>{test.title}</td>
+                            <td>
+                              <span className={styles.tag}>
+                                {TEST_TYPE_LABELS[test.test_type] || test.test_type}
+                              </span>
+                            </td>
+                            <td className={`${styles.alignRight} ${styles.tabular}`}>
+                              ≥ {test.effective_min_score}%
+                              {test.is_required ? (
+                                <span
+                                  className={styles.requiredAsterisk}
+                                  title="Обязательный тест"
+                                  aria-label="Обязательный тест"
+                                >
+                                  {' '}*
+                                </span>
+                              ) : null}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <p className={styles.inspectorEmptyText}>
+                      Психологические и профильные тесты к этой должности ещё не привязаны.
                     </p>
                   )}
                 </section>
@@ -1304,6 +1465,149 @@ export default function StaffingRolesSection({
                             className={styles.dangerIconBtn}
                             onClick={() => handleRemoveCompetency(item.competency_id)}
                             aria-label={`Убрать компетенцию ${item.name}`}
+                          >
+                            <CloseIcon size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.formSection}>
+                <div className={styles.roleTestsHeaderRow}>
+                  <h3 className={styles.sectionHeading}>Тесты роли (психологические и профильные)</h3>
+                  <button
+                    type="button"
+                    className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`}
+                    onClick={() => setQuickTestOpen((prev) => !prev)}
+                  >
+                    <PlusIcon size={13} />
+                    <span>{quickTestOpen ? 'Скрыть форму' : 'Новый тест'}</span>
+                  </button>
+                </div>
+
+                {quickTestOpen && (
+                  <div className={styles.quickTestBox}>
+                    <div className={styles.formGrid}>
+                      <label className={`${styles.field} ${styles.fieldFull}`}>
+                        <span className={styles.fieldLabel}>Название теста *</span>
+                        <input
+                          type="text"
+                          className={styles.input}
+                          value={quickTestForm.title}
+                          onChange={(e) => setQuickTestForm({ ...quickTestForm, title: e.target.value })}
+                          placeholder="Например, Тест на лидерство"
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        <span className={styles.fieldLabel}>Тип теста</span>
+                        <select
+                          className={styles.select}
+                          value={quickTestForm.test_type}
+                          onChange={(e) => setQuickTestForm({ ...quickTestForm, test_type: e.target.value })}
+                        >
+                          <option value="psychological">Психологический</option>
+                          <option value="professional">Профессиональный</option>
+                        </select>
+                      </label>
+                      <label className={styles.field}>
+                        <span className={styles.fieldLabel}>Проходной балл (%)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          className={styles.input}
+                          value={quickTestForm.passing_score}
+                          onChange={(e) => setQuickTestForm({ ...quickTestForm, passing_score: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <div className={styles.quickTestActions}>
+                      <button
+                        type="button"
+                        className={`${styles.primaryBtn} ${styles.secondaryBtnSm}`}
+                        disabled={creatingQuickTest}
+                        onClick={handleCreateQuickTest}
+                      >
+                        {creatingQuickTest ? 'Создание…' : 'Создать и привязать'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className={styles.pickerBar}>
+                  <select
+                    className={styles.select}
+                    value={selectedTestId}
+                    onChange={(e) => setSelectedTestId(e.target.value)}
+                    aria-label="Выбрать тест для должности"
+                  >
+                    <option value="">
+                      {availableTests.length === 0
+                        ? 'Все доступные тесты уже добавлены'
+                        : 'Выберите тест для привязки к роли'}
+                    </option>
+                    {availableTests.map((t) => (
+                      <option key={t.id} value={String(t.id)}>
+                        {t.title} ({TEST_TYPE_LABELS[t.test_type] || t.test_type}, порог {t.passing_score}%)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => handleAttachTest(selectedTestId)}
+                    disabled={!selectedTestId}
+                  >
+                    Добавить
+                  </button>
+                </div>
+
+                {(form.tests || []).length > 0 && (
+                  <div className={styles.flatList}>
+                    {form.tests.map((item) => (
+                      <div key={item.test_id} className={styles.flatRow}>
+                        <div className={styles.flatRowInfo}>
+                          <span className={styles.cellPrimary}>{item.title}</span>
+                          <span className={styles.fieldHint}>
+                            {TEST_TYPE_LABELS[item.test_type] || item.test_type}
+                          </span>
+                        </div>
+                        <div className={styles.flatRowActions}>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            className={`${styles.input} ${styles.roleTestMinInput}`}
+                            value={item.min_score}
+                            placeholder={`≥${item.passing_score}%`}
+                            title="Целевой минимальный балл для этой должности (%)"
+                            aria-label={`Минимальный балл для ${item.title}`}
+                            onChange={(e) => handleTestMinScoreChange(item.test_id, e.target.value)}
+                          />
+                          <div className={styles.segmented} role="group" aria-label="Важность теста">
+                            <button
+                              type="button"
+                              className={`${styles.segmentedBtn} ${styles.segmentedBtnSm} ${item.is_required ? styles.segmentedBtnActive : ''}`}
+                              onClick={() => handleToggleTestRequired(item.test_id, true)}
+                            >
+                              Обязат.
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.segmentedBtn} ${styles.segmentedBtnSm} ${!item.is_required ? styles.segmentedBtnActive : ''}`}
+                              onClick={() => handleToggleTestRequired(item.test_id, false)}
+                            >
+                              Желат.
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            className={styles.dangerIconBtn}
+                            onClick={() => handleRemoveTest(item.test_id)}
+                            aria-label={`Убрать тест ${item.title}`}
                           >
                             <CloseIcon size={14} />
                           </button>

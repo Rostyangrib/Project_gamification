@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useApi } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { canEditHrCatalog } from '../utils/roles.js';
 import { computeComparisonSummary, filterComparisonRows, sortComparisonRows } from '../utils/hrGapAnalysis.js';
-import { ArrowLeftIcon, ChevronIcon, RefreshIcon, SearchIcon } from '../components/DashboardIcons.jsx';
+import { ArrowLeftIcon, CompareIcon, RefreshIcon, SearchIcon } from '../components/DashboardIcons.jsx';
 import ComparisonMatrix from '../components/hr/ComparisonMatrix.jsx';
+import HeadToHeadComparison from '../components/hr/HeadToHeadComparison.jsx';
 import CreateRoadmapDrawer from '../components/hr/CreateRoadmapDrawer.jsx';
 import ConfirmDialog from '../mcp/components/ConfirmDialog.tsx';
 import styles from '../styles/HrWorkspace.module.css';
@@ -16,14 +17,17 @@ function ComparisonHeader({
   roles,
   refresh,
   busy,
+  viewMode,
+  setViewMode,
   scope,
   setScope,
   selectedIds,
   clearSelection,
+  onOpenHeadToHead,
+  onChangeTargetRole,
   filters,
   setFilters,
 }) {
-  const navigate = useNavigate();
   const { role, rows, summary } = data;
   const departments = useMemo(() => {
     const names = new Map(rows.filter((r) => r.department_id != null).map((r) => [r.department_id, r.department]));
@@ -46,22 +50,45 @@ function ComparisonHeader({
         <Link className={styles.backLink} to="/hr/staffing">
           <ArrowLeftIcon size={15} /> Штатное расписание
         </Link>
-        <button className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`} disabled={busy} onClick={refresh}>
-          <RefreshIcon size={15} /> Обновить
-        </button>
+        <div className={styles.compareHeaderActions}>
+          <div className={styles.segmented} role="tablist" aria-label="Режим сравнения">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'matrix'}
+              className={`${styles.segmentedBtn} ${viewMode === 'matrix' ? styles.segmentedBtnActive : ''}`}
+              onClick={() => setViewMode('matrix')}
+            >
+              Матрица
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === '1on1'}
+              className={`${styles.segmentedBtn} ${viewMode === '1on1' ? styles.segmentedBtnActive : ''}`}
+              onClick={() => setViewMode('1on1')}
+            >
+              <CompareIcon size={14} /> Сравнение 1-на-1
+            </button>
+          </div>
+          <button className={`${styles.secondaryBtn} ${styles.secondaryBtnSm}`} disabled={busy} onClick={refresh}>
+            <RefreshIcon size={15} /> Обновить
+          </button>
+        </div>
       </div>
       <div className={styles.compareTitle}>
         <h1 className={styles.workspaceTitle}>{role.title}</h1>
         {roles.length > 0 && (
-          <label className={`${styles.iconBtn} ${styles.roleSwitcher}`} title="Сменить должность">
-            <ChevronIcon direction="down" size={16} />
+          <label className={styles.targetRolePickerWrap}>
+            <span>Желаемая должность:</span>
             <select
-              aria-label="Сменить должность"
-              value={role.id}
-              onChange={(e) => navigate(`/hr/staffing/${e.target.value}/compare`)}
+              className={`${styles.select} ${styles.workspaceFilterSelect}`}
+              aria-label="Выбрать желаемую должность"
+              value={String(role.id)}
+              onChange={(e) => onChangeTargetRole(e.target.value)}
             >
               {roles.map((item) => (
-                <option key={item.id} value={item.id}>
+                <option key={item.id} value={String(item.id)}>
                   {[item.title, item.department_name].filter(Boolean).join(' · ')}
                 </option>
               ))}
@@ -69,57 +96,69 @@ function ComparisonHeader({
           </label>
         )}
       </div>
-      <div className={`${styles.workspaceTabsRow} ${styles.compareTools}`}>
-        <nav className={styles.workspaceTabs} aria-label="Группы сотрудников">
-          {tabs.map(([key, title, count]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={scope === key}
-              disabled={key === 'selected' && !count}
-              className={`${styles.workspaceTab} ${scope === key ? styles.workspaceTabActive : ''}`}
-              onClick={() => setScope(key)}
-            >
-              {title}
-              <span className={`${styles.workspaceTabCount} ${key === 'selected' && count >= 2 ? styles.badgeAccent : ''}`}>
-                {count}
-              </span>
-            </button>
-          ))}
-          {selectedIds.size > 0 && (
-            <button type="button" className={styles.backLink} onClick={clearSelection}>
-              Сбросить выбор
-            </button>
-          )}
-        </nav>
-        <div className={styles.workspaceInlineFilters}>
-          <div className={styles.workspaceSearchWrap}>
-            <span className={styles.searchIcon}><SearchIcon size={15} /></span>
-            <input
-              type="search"
-              className={`${styles.input} ${styles.workspaceSearchInput}`}
-              placeholder="ФИО, почта, отдел"
-              aria-label="Поиск по ФИО, почте или отделу"
-              {...control('search')}
-            />
+      {viewMode === 'matrix' && (
+        <div className={`${styles.workspaceTabsRow} ${styles.compareTools}`}>
+          <nav className={styles.workspaceTabs} aria-label="Группы сотрудников">
+            {tabs.map(([key, title, count]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={scope === key}
+                disabled={key === 'selected' && !count}
+                className={`${styles.workspaceTab} ${scope === key ? styles.workspaceTabActive : ''}`}
+                onClick={() => setScope(key)}
+              >
+                {title}
+                <span className={`${styles.workspaceTabCount} ${key === 'selected' && count >= 2 ? styles.badgeAccent : ''}`}>
+                  {count}
+                </span>
+              </button>
+            ))}
+            {selectedIds.size >= 2 && (
+              <button
+                type="button"
+                className={`${styles.primaryBtn} ${styles.secondaryBtnSm}`}
+                onClick={onOpenHeadToHead}
+              >
+                <CompareIcon size={14} />
+                <span>Сравнить 1-на-1 ({Math.min(selectedIds.size, 4)})</span>
+              </button>
+            )}
+            {selectedIds.size > 0 && (
+              <button type="button" className={styles.backLink} onClick={clearSelection}>
+                Сбросить выбор
+              </button>
+            )}
+          </nav>
+          <div className={styles.workspaceInlineFilters}>
+            <div className={styles.workspaceSearchWrap}>
+              <span className={styles.searchIcon}><SearchIcon size={15} /></span>
+              <input
+                type="search"
+                className={`${styles.input} ${styles.workspaceSearchInput}`}
+                placeholder="ФИО, почта, отдел"
+                aria-label="Поиск по ФИО, почте или отделу"
+                {...control('search')}
+              />
+            </div>
+            <select className={selectClass} aria-label="Подразделение" {...control('departmentId')}>
+              <option value="">Все отделы</option>
+              {departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+            <select className={selectClass} aria-label="Статус готовности" {...control('status')}>
+              <option value="">Все статусы</option>
+              <option value="ready">Готовы</option>
+              <option value="partial">Частично</option>
+              <option value="gap">С пробелами</option>
+            </select>
+            <select className={selectClass} aria-label="Сортировка" {...control('sort')}>
+              <option value="readiness">Готовность ↓</option>
+              <option value="gaps">Пробелы ↑</option>
+              <option value="name">ФИО А–Я</option>
+            </select>
           </div>
-          <select className={selectClass} aria-label="Подразделение" {...control('departmentId')}>
-            <option value="">Все отделы</option>
-            {departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
-          <select className={selectClass} aria-label="Статус готовности" {...control('status')}>
-            <option value="">Все статусы</option>
-            <option value="ready">Готовы</option>
-            <option value="partial">Частично</option>
-            <option value="gap">С пробелами</option>
-          </select>
-          <select className={selectClass} aria-label="Сортировка" {...control('sort')}>
-            <option value="readiness">Готовность ↓</option>
-            <option value="gaps">Пробелы ↑</option>
-            <option value="name">ФИО А–Я</option>
-          </select>
         </div>
-      </div>
+      )}
     </header>
   );
 }
@@ -141,6 +180,7 @@ const initialFilters = { search: '', departmentId: '', status: '', sort: 'readin
 
 export default function HrRoleComparisonPage() {
   const { roleId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const api = useApi();
   const { user } = useAuth();
@@ -149,11 +189,34 @@ export default function HrRoleComparisonPage() {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [viewMode, setViewModeState] = useState(() => (searchParams.get('mode') === '1on1' ? '1on1' : 'matrix'));
   const [scope, setScope] = useState('all');
   const [filters, setFilters] = useState(initialFilters);
-  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [selectedIds, setSelectedIds] = useState(() => {
+    const raw = searchParams.get('users') || '';
+    const parsed = raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    return new Set(parsed);
+  });
   const [unassignTarget, setUnassignTarget] = useState(null);
   const [roadmapTarget, setRoadmapTarget] = useState(null);
+
+  const setViewMode = (nextMode) => {
+    setViewModeState(nextMode);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextMode === '1on1') next.set('mode', '1on1');
+      else next.delete('mode');
+      return next;
+    }, { replace: true });
+  };
+
+  const handleChangeTargetRole = (nextRoleId) => {
+    const suffix = viewMode === '1on1' ? '?mode=1on1' : '';
+    navigate(`/hr/staffing/${nextRoleId}/compare${suffix}`);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -263,33 +326,51 @@ export default function HrRoleComparisonPage() {
       ) : (
         <>
           <ComparisonHeader
-            {...{ data, roles, refresh, busy, scope, setScope, selectedIds, filters, setFilters }}
+            {...{ data, roles, refresh, busy, viewMode, setViewMode, scope, setScope, selectedIds, filters, setFilters }}
             clearSelection={() => setSelectedIds(new Set())}
+            onOpenHeadToHead={() => setViewMode('1on1')}
+            onChangeTargetRole={handleChangeTargetRole}
           />
           <div className={styles.workspaceBody}>
-            <ComparisonStats rows={rows} vacancies={role.vacancy_count} />
-            {!hasCompetencies && (
-              <div className={styles.compareNotice}>
-                К должности ещё не привязаны компетенции
-                <Link to="/hr/staffing">Штатное расписание</Link>
-              </div>
-            )}
-            {rows.length ? (
-              <ComparisonMatrix
-                {...{ role, rows, selectedIds, select, busy, onAssign, onUnassign, onCreateRoadmap }}
-                onOpen={openDetail}
+            {viewMode === '1on1' ? (
+              <HeadToHeadComparison
+                targetRoleId={role?.id}
+                roles={roles}
+                allCandidates={data?.rows || []}
+                initialUserIds={[...selectedIds]}
+                canEdit={canEdit}
+                onTargetRoleChange={handleChangeTargetRole}
+                onAssign={onAssign}
+                onCreateRoadmap={onCreateRoadmap}
+                onDataMutated={refresh}
               />
             ) : (
-              <div className={styles.emptyState}>
-                <p className={styles.emptyText}>В этой группе нет сотрудников по заданным условиям.</p>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => { setFilters(initialFilters); setScope('all'); }}
-                >
-                  Сбросить фильтры
-                </button>
-              </div>
+              <>
+                <ComparisonStats rows={rows} vacancies={role.vacancy_count} />
+                {!hasCompetencies && (
+                  <div className={styles.compareNotice}>
+                    К должности ещё не привязаны компетенции
+                    <Link to="/hr/staffing">Штатное расписание</Link>
+                  </div>
+                )}
+                {rows.length ? (
+                  <ComparisonMatrix
+                    {...{ role, rows, selectedIds, select, busy, onAssign, onUnassign, onCreateRoadmap }}
+                    onOpen={openDetail}
+                  />
+                ) : (
+                  <div className={styles.emptyState}>
+                    <p className={styles.emptyText}>В этой группе нет сотрудников по заданным условиям.</p>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => { setFilters(initialFilters); setScope('all'); }}
+                    >
+                      Сбросить фильтры
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
           <ConfirmDialog
