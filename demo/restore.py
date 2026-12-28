@@ -14,6 +14,7 @@ from auth import get_password_hash
 from database import Base, SEED_POLICIES, SEED_USERS
 from db import engine
 import moodle_activity  # noqa: F401 — registers the activity table in Base.metadata
+import voice_agent_models  # noqa: F401 — registers voice agent tables in Base.metadata
 
 
 def insert_rows(connection, table, rows):
@@ -45,6 +46,7 @@ def restore_snapshot():
     with engine.begin() as connection:
         connection.execute(text("SELECT pg_advisory_xact_lock(20811213)"))
         if inspect(connection).has_table("users"):
+            Base.metadata.create_all(connection)
             return
 
         Base.metadata.create_all(connection)

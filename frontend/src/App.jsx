@@ -19,6 +19,7 @@ import HrRoleCandidateDetailPage from './pages/HrRoleCandidateDetailPage.jsx';
 import HrEmployeeProfilePage from './pages/HrEmployeeProfilePage.jsx';
 import HrRoadmapDetailPage from './pages/HrRoadmapDetailPage.jsx';
 import EmployeeRoadmapPage from './pages/EmployeeRoadmapPage.jsx';
+import VoiceAgentPage from './pages/VoiceAgentPage.jsx';
 import McpApp from './mcp/App.tsx';
 import { ChatSessionProvider } from './mcp/context/ChatSessionContext.tsx';
 import {
@@ -215,6 +216,7 @@ function AppRoutes() {
                     : null
               }
             />
+            <Route path="/agent" element={<VoiceAgentPage />} />
             <Route
               path="/assistant/*"
               element={

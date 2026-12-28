@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import moodle_activity  # noqa: F401
+import voice_agent_models  # noqa: F401
 from auth import create_access_token, get_password_hash
 from database import (
     Base,

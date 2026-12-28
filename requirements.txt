@@ -9,6 +9,7 @@ passlib
 bcrypt==3.2.2
 requests
 httpx
+scikit-learn
 pytest
 pytest-asyncio
 pytest-html

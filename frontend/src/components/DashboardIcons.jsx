@@ -80,6 +80,19 @@ export const ListIcon = (props) => (
   </Icon>
 );
 
+export const MicIcon = (props) => (
+  <Icon {...props}>
+    <rect x="9" y="2.5" width="6" height="11" rx="3" />
+    <path d="M5 10.5a7 7 0 0 0 14 0M12 17.5V21.5M8.5 21.5h7" />
+  </Icon>
+);
+
+export const PinIcon = (props) => (
+  <Icon {...props}>
+    <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1 1 1 0 0 0 1-1V3H7v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1v4.76Z" />
+  </Icon>
+);
+
 export const BrandMark = ({ className = '' }) => (
   <svg className={className} width="58" height="58" viewBox="0 0 64 64" aria-label="Геймификация" role="img">
     <g fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">

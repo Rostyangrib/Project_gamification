@@ -21,10 +21,10 @@ test('default landing route is separated across all 4 roles', () => {
 });
 
 test('sidebar menu items show only role-appropriate sections', () => {
-  assert.deepEqual(getNavMenuKeysForRole('admin'), ['admin', 'hr', 'manager', 'leaderboards', 'statistics', 'assistant']);
-  assert.deepEqual(getNavMenuKeysForRole('hr'), ['hr', 'statistics', 'assistant', 'leaderboards']);
-  assert.deepEqual(getNavMenuKeysForRole('manager'), ['manager', 'hr', 'leaderboards', 'statistics', 'assistant']);
-  assert.deepEqual(getNavMenuKeysForRole('user'), ['home', 'roadmap', 'leaderboards', 'statistics']);
+  assert.deepEqual(getNavMenuKeysForRole('admin'), ['admin', 'hr', 'manager', 'leaderboards', 'statistics', 'assistant', 'agent']);
+  assert.deepEqual(getNavMenuKeysForRole('hr'), ['hr', 'statistics', 'assistant', 'agent', 'leaderboards']);
+  assert.deepEqual(getNavMenuKeysForRole('manager'), ['manager', 'hr', 'leaderboards', 'statistics', 'assistant', 'agent']);
+  assert.deepEqual(getNavMenuKeysForRole('user'), ['home', 'roadmap', 'leaderboards', 'statistics', 'agent']);
 });
 
 test('route access and capability helpers enforce 4-role boundaries', () => {
@@ -71,6 +71,9 @@ test('route access and capability helpers enforce 4-role boundaries', () => {
   assert.equal(canAccessRoute('manager', '/hr/roadmaps/12'), true);
   assert.equal(canAccessRoute('user', '/hr/roadmaps'), false);
   assert.equal(canAccessRoute('user', '/assistant'), false);
+  for (const role of ['admin', 'hr', 'manager', 'user']) {
+    assert.equal(canAccessRoute(role, '/agent'), true);
+  }
 
   assert.equal(getRoleLabel('hr'), 'HR');
   assert.equal(getRoleLabel('manager'), 'Руководитель');

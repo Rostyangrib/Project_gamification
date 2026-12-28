@@ -4,7 +4,7 @@
 
 ## Архитектура
 
-- `web` — единый FastAPI + React: геймификация, ABAC, управление Moodle, HR-аналитика и чат;
+- `web` — единый FastAPI + React: геймификация, ABAC, управление Moodle, HR-аналитика, голосовой агент и чат;
 - `mcp` — внутренний MCP/Ollama-сервис, доступный только контейнеру `web` по `MCP_INTERNAL_TOKEN`;
 - `ollama` — локальный inference-сервер LLM для MCP;
 - `moodle-sync` — фоновый воркер синхронизации прогресса Moodle для HR-аналитики;
@@ -37,7 +37,7 @@ ABAC/Moodle API (`backend/app`) подключены к тому же объек
 
 Сервисы после запуска:
 
-- веб-приложение — `http://localhost:8080` (MCP-ассистент — `/assistant`, Swagger — `/docs`);
+- веб-приложение — `http://localhost:8080` (голосовой агент — `/agent`, MCP-ассистент — `/assistant`, Swagger — `/docs`);
 - Grafana — `http://localhost:3001/grafana/`;
 - `mcp`, `ollama`, `db` не публикуют порты на хост.
 
@@ -64,7 +64,7 @@ docker compose -p game-industry --env-file shared/.env -f compose.production.yml
 
 ## Общая база данных и авторизация
 
-При старте с `INIT_DB=true` контейнер `web` создаёт и обновляет схему. За основу взята схема платформы геймификации, дополненная таблицами ABAC/MCP (`policies`, `audit_logs`, `external_services`) и HR-аналитики.
+При старте с `INIT_DB=true` контейнер `web` создаёт и обновляет схему. За основу взята схема платформы геймификации, дополненная таблицами ABAC/MCP (`policies`, `audit_logs`, `external_services`), HR-аналитики и голосового агента (`agent_chats`, `agent_messages`, `agent_action_logs`, `agent_intent_examples`).
 
 Таблица `users` едина для всех модулей (`first_name`, `last_name`, `username`, `email`, `password_hash`, `name`, `role`, `department`, `clearance_level`, `location`, `is_active`, `moodle_id`).
 
@@ -76,6 +76,15 @@ docker compose -p game-industry --env-file shared/.env -f compose.production.yml
 
 - email: `admin@admin.com`
 - пароль: `Moodle123!`
+
+## Голосовой агент (`/agent`)
+
+Отдельная страница чата с голосовым вводом и исполнителем команд (сценарии `UC-01`–`UC-08`):
+
+- **Голосовой ввод (Web Speech API, `ru-RU`):** при нажатии на микрофон распознанный текст печатается в поле ввода в реальном времени, затем пользователь проверяет и отправляет запрос вручную (работает в Chrome, Edge, Яндекс.Браузере и Safari; в продакшене требуется `HTTPS`).
+- **Определение намерений и дообучение:** локальный классификатор `TF-IDF + LogisticRegression` (`ml/voice_intent_classifier.py`, базовый датасет `ml/voice_intent_dataset.json`) с опциональным LLM-fallback (`VOICE_AGENT_LLM_FALLBACK=true` при наличии `OLLAMA_HOST`). Новые примеры добавляются через `POST /api/voice-agent/intents/examples` с мгновенным переобучением.
+- **Выполнение и безопасность:** проверка прав (RBAC и подразделение менеджера), сохранение контекста диалога (сотрудник, задача, курс, период), обязательное подтверждение перед изменениями и рассылками (кнопкой или голосом), идемпотентность отправки писем и кликабельные ссылки на изменённые/открытые разделы.
+- **История и подсказки:** у каждого пользователя своя история в PostgreSQL (до 20 чатов с закреплением важных); в пустом чате показываются 3 предложения на основе последних запросов пользователя (или реестра намерений), а после каждого ответа — 3 контекстных следующих запроса.
 
 ## Демоснимок для тестирования на другом компьютере
 

@@ -26,10 +26,10 @@ export const hasHrWorkspaceAccess = (role) => role === 'admin' || role === 'hr' 
 export const canEditHrCatalog = (role) => role === 'admin' || role === 'hr';
 
 export const getNavMenuKeysForRole = (role) => {
-  if (role === 'admin') return ['admin', 'hr', 'manager', 'leaderboards', 'statistics', 'assistant'];
-  if (role === 'hr') return ['hr', 'statistics', 'assistant', 'leaderboards'];
-  if (role === 'manager') return ['manager', 'hr', 'leaderboards', 'statistics', 'assistant'];
-  return ['home', 'roadmap', 'leaderboards', 'statistics'];
+  if (role === 'admin') return ['admin', 'hr', 'manager', 'leaderboards', 'statistics', 'assistant', 'agent'];
+  if (role === 'hr') return ['hr', 'statistics', 'assistant', 'agent', 'leaderboards'];
+  if (role === 'manager') return ['manager', 'hr', 'leaderboards', 'statistics', 'assistant', 'agent'];
+  return ['home', 'roadmap', 'leaderboards', 'statistics', 'agent'];
 };
 
 export const canAccessRoute = (role, pathname) => {
@@ -40,6 +40,7 @@ export const canAccessRoute = (role, pathname) => {
   if (pathname === '/hr' || pathname.startsWith('/hr/')) return hasHrWorkspaceAccess(role);
   if (pathname === '/manager' || pathname.startsWith('/manager/')) return hasCompetitionsManagementAccess(role);
   if (pathname === '/assistant' || pathname.startsWith('/assistant/')) return hasMcpAccess(role);
+  if (pathname === '/agent' || pathname.startsWith('/agent/')) return true;
   if (pathname === '/statistics' || pathname.startsWith('/statistics/')) {
     return role === 'user' || hasOrgAnalyticsAccess(role);
   }

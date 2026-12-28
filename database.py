@@ -1131,6 +1131,7 @@ def _configure_overdue_job(db: Session) -> None:
 
 def init_db() -> None:
     import moodle_activity  # noqa: F401 — регистрирует таблицу moodle_activity_completions в Base.metadata
+    import voice_agent_models  # noqa: F401 — регистрирует таблицы голосового агента в Base.metadata
 
     Base.metadata.create_all(bind=engine)
     with Session(engine) as db:
@@ -1142,7 +1143,7 @@ def init_db() -> None:
         _configure_overdue_job(db)
 
         if os.getenv("RESET_DB_ON_START", "false").lower() == "true":
-            db.execute(text("TRUNCATE TABLE development_plan_items, development_plans, employee_criterion_records, employee_documents, staffing_role_competencies, competency_criteria, competencies, staffing_roles, moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, departments, company_settings, users RESTART IDENTITY CASCADE"))
+            db.execute(text("TRUNCATE TABLE agent_intent_examples, agent_action_logs, agent_messages, agent_chats, development_plan_items, development_plans, employee_criterion_records, employee_documents, staffing_role_competencies, competency_criteria, competencies, staffing_roles, moodle_activity_completions, hr_signal_events, hr_signals, moodle_sync_state, moodle_enrollments, moodle_courses_cache, skill_evidence, skill_requirements, skills, task_reviews, task_status_history, audit_logs, policies, external_services, reward_types, tasks, task_status, tags, task_tags, rewards, competitions, participants, departments, company_settings, users RESTART IDENTITY CASCADE"))
             db.commit()
 
         _seed(db)

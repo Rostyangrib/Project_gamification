@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import {
   AssistantIcon, BrandMark, BriefcaseIcon, ChartIcon, CloseIcon, HomeIcon, LeaderboardIcon,
-  LogOutIcon, MenuIcon, MoonIcon, RouteIcon, SettingsIcon, SunIcon, TrophyIcon,
+  LogOutIcon, MenuIcon, MicIcon, MoonIcon, RouteIcon, SettingsIcon, SunIcon, TrophyIcon,
 } from './DashboardIcons.jsx';
 import { getDefaultRouteForRole, getNavMenuKeysForRole, getRoleLabel } from '../utils/roles.js';
 import styles from '../styles/Sidebar.module.css';
@@ -18,6 +18,7 @@ const NAV_CATALOG = {
   leaderboards: { to: '/leaderboards', label: 'Список лидеров', icon: LeaderboardIcon },
   statistics: { to: '/statistics', label: 'Статистика', icon: ChartIcon },
   assistant: { to: '/assistant', label: 'MCP-ассистент', icon: AssistantIcon },
+  agent: { to: '/agent', label: 'Голосовой агент', icon: MicIcon },
 };
 
 const isRouteActive = (pathname, target) => (

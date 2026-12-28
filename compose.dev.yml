@@ -33,6 +33,10 @@ services:
       - ./routes_organization.py:/app/routes_organization.py:ro
       - ./routes_post.py:/app/routes_post.py:ro
       - ./routes_put.py:/app/routes_put.py:ro
+      - ./routes_voice_agent.py:/app/routes_voice_agent.py:ro
+      - ./voice_agent_models.py:/app/voice_agent_models.py:ro
+      - ./voice_agent_service.py:/app/voice_agent_service.py:ro
+      - ./ml:/app/ml:ro
       - ./schemas.py:/app/schemas.py:ro
       - ./schemas_hr_roadmaps.py:/app/schemas_hr_roadmaps.py:ro
       - ./schemas_hr_staffing.py:/app/schemas_hr_staffing.py:ro
